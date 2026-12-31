@@ -92,12 +92,19 @@ struct List {
     tmp: Vec<f32>,
 }
 
+/// The share of a head's attention that a block held, from its share `s` of a sum in which it counted `weight` times: there it is as if it was read
+/// for certain. The other blocks stay in the sum with their weights, which is what makes them stand for those that were not read.
+fn held(s: f32, weight: f32) -> f32 {
+    s / (s + weight * (1.0 - s))
+}
+
 impl List {
-    /// Remembers how much attention the blocks held that were read. A weight was counted in.
+    /// Remembers how much attention the blocks held that were read.
+    // tl: implements ferrous-fork/REQ-0007
     fn learn(&mut self, shares: &[f32]) {
         for (p, &s) in self.picks.iter().zip(shares) {
             let h = &mut self.held[p.block as usize];
-            *h = (s / p.weight).max(KEEP * *h);
+            *h = held(s, p.weight).max(KEEP * *h);
         }
     }
 }
@@ -345,6 +352,9 @@ impl Attention {
         if !o.any() {
             return None;
         }
+        if self.place.is_empty() {
+            return Some("Attention   : as in the original engine, no layer of this model can be read in another way".into());
+        }
         let of = |a: usize, b: usize| if b == 0 { 0.0 } else { 100.0 * a as f64 / b as f64 };
         let mut parts = Vec::new();
         if o.shared {
@@ -412,6 +422,12 @@ impl LlmModel {
         self.attn.place = places.into_iter().map(|p| p.unwrap_or(Place::Original)).collect();
         self.attn.n_kv = n_kv;
         self.attn.lists = (0..c.n_layers * n_kv).map(|_| List::default()).collect();
+        if self.attn.place.iter().all(|&p| p == Place::Original) {
+            // no layer takes part, and nothing may look as if one did
+            self.attn.place.clear();
+            eprintln!("[attn] No layer of this model can be read in another way");
+            return Ok(());
+        }
         let count = |x: Place| self.attn.place.iter().filter(|&&p| p == x).count();
         let (card, processor, t) = (count(Place::Card), count(Place::Processor), Instant::now());
         if card > 0 {

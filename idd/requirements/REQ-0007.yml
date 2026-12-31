@@ -2,10 +2,19 @@ uid: REQ-0007
 type: requirement
 status: proposed
 title: Always read the start, the newest and what mattered lately
-text: The first block, the newest 32 tokens, every block that recently held 5% of
-  a head's attention and the block after it are read for certain, even beyond the
-  share.
-rationale: The same as llama-fork REQ-0008.
+text: 'The first block, the newest 32 tokens, every block that recently held 5% of
+  a head''s attention and the block after it are read for certain, even beyond the
+  share. What a block held is what it would hold if it had been read for certain:
+  its own weight is taken out of its attention and out of the sum, the other blocks
+  stay in the sum with theirs.'
+rationale: 'The same as llama-fork REQ-0008 but for the last sentence. There the
+  weight is taken out of the attention but not out of the sum, so no block is remembered
+  with more than one over its weight: one that was drawn with a weight of 30 and
+  holds nearly all of a head''s attention is remembered with 3%, is not read for
+  certain and may be lost again. Found in a review of this code; at 3000 tokens and
+  a share of 0.25 the next token read such a block again in 43% of simulated cases
+  instead of always. Counting all blocks once in the sum was tried and dropped: where
+  attention is spread out it makes everything that was read look important.'
 normative: true
 links:
 - target: INT-0001
@@ -20,4 +29,5 @@ links:
 attrs:
   priority: must
   origin: ai
+reviewed: sha256:54ddf5c039bf1214ae2364b7d37ceabb7691332b9135e3f9433265e8c5c73899
 key: 5c0e4f0a-a4c9-48ea-8a39-980a360a299c

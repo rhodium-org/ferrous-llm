@@ -6,7 +6,8 @@ text: 'a_model_without_a_card: tiny random models are loaded with --backend cpu,
   which needs no driver, so this runs on every machine. Shared reads and the original
   loops give the same bits, blocks with a share of 1 the same up to rounding, a quarter
   another result, the same twice, and everything is read after going back. A model
-  with experts is refused with the reason.'
+  in which no layer can be read in another way computes as before, and the summary
+  says so. A model with experts is refused with the reason.'
 normative: false
 links:
 - target: REQ-0028
@@ -24,6 +25,8 @@ links:
 - target: REQ-0010
   type: verifies
   stamp: sha256:a779a5908b06f96f030be4da50172ebe1c74045ca609be3254196c32d57a6689
+- target: REQ-0015
+  type: verifies
 attrs:
   origin: ai
   method: automated

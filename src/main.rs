@@ -1252,9 +1252,11 @@ fn run_main() -> Result<(), String> {
             let mut idx = 0usize;
             while idx < prompt_tokens.len() {
                 let end = (idx + max_b).min(prompt_tokens.len());
+                model.attn.follows(prompt_tokens.len() - end);
                 let _ = model.forward_tokens(&prompt_tokens[idx..end], false, false, &mut stats)?;
                 idx = end;
             }
+            show_attention(&model);
             let logits: Vec<f32> = model.logits_row(0).to_vec();
             print_top_logits(&logits, &model.tokenizer, 10);
             Ok(())

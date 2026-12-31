@@ -10,7 +10,8 @@
 //!   text WAY CHAT "..."                                       with --text: the reply as a string in JSON, without the token that ends it
 //!   at WAY CHAT TOKENS ROUND MS                               with --at: the time per token when only so much was read
 //!   batch WAY CHAT TOKENS ROUND MS SIZE                       with --batches: the time to read the last SIZE tokens up to there, as part of a prompt
-//!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`
+//!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`; with --at, reading counts afresh
+//!                                                             after every stop
 //! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +. far1024+max16
 //! (--read-limit 16) lets no drawn block count more than 16 times. original: on the processor, the loops of the original engine; there normal has shared
 //! reads, because they give the same bits
@@ -151,9 +152,27 @@ struct Reply {
     ms: Vec<f64>,
 }
 
-/// Continues at `pos` with the token `last`: up to `n` tokens of its own, or along `path`, where the choices are recorded but not followed.
-fn answer(model: &mut LlmModel, pos: usize, last: u32, n: usize, path: Option<&[u32]>) -> Result<Reply, String> {
-    model.rollback_kv(pos);
+/// Where every way of answering starts from: what was read, up to a position.
+struct Start {
+    pos: usize,
+    /// of the short convolutions, which going back does not bring back
+    states: Vec<Vec<u8>>,
+}
+
+impl Start {
+    fn here(model: &LlmModel) -> Result<Self, String> {
+        Ok(Self { pos: model.kv.pos, states: model.snapshot_conv_states()? })
+    }
+
+    fn go_back(&self, model: &mut LlmModel) -> Result<(), String> {
+        model.rollback_kv(self.pos);
+        model.restore_conv_states(&self.states)
+    }
+}
+
+/// Continues from `start` with the token `last`: up to `n` tokens of its own, or along `path`, where the choices are recorded but not followed.
+fn answer(model: &mut LlmModel, start: &Start, last: u32, n: usize, path: Option<&[u32]>) -> Result<Reply, String> {
+    start.go_back(model)?;
     let (mut stats, mut tok) = (RunStats::default(), last);
     let mut r = Reply { tokens: Vec::new(), ms: Vec::new() };
     for i in 0..path.map_or(n, <[u32]>::len) {
@@ -169,12 +188,13 @@ fn answer(model: &mut LlmModel, pos: usize, last: u32, n: usize, path: Option<&[
     Ok(r)
 }
 
-/// Reads the last batch before `pos` again and again as a part of a longer prompt, ms for the batch.
-fn read_again(model: &mut LlmModel, chat: &[u32], pos: usize, batch: usize, times: usize) -> Result<f64, String> {
+/// Reads the last batch before `pos` again and again as a part of a prompt that goes on for `follows` tokens, ms for the batch. Afterwards the memory
+/// holds what this way of reading left there.
+fn read_again(model: &mut LlmModel, chat: &[u32], pos: usize, batch: usize, times: usize, follows: usize) -> Result<f64, String> {
     let mut ms = Vec::new();
     for _ in 0..times {
         model.rollback_kv(pos - batch);
-        model.attn.follows(usize::MAX / 2);
+        model.attn.follows(follows);
         let t = Instant::now();
         model.forward_tokens(&chat[pos - batch..pos], false, false, &mut RunStats::default())?;
         ms.push(t.elapsed().as_secs_f64() * 1e3);
@@ -215,6 +235,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let cuda = Arc::new(if a.no_card { CudaContext::without_card() } else { CudaContext::new(0)? });
     let kernels = Arc::new(GpuKernels::load(&cuda)?);
     let mut model = LlmModel::load(&a.model, cuda, kernels, &a.load)?;
+    if a.batches > 0 && model.kv.conv_states.iter().any(Option::is_some) {
+        return Err("--batches: a model with short convolutions cannot read a batch again".into());
+    }
     let (batch, mut out) = (model.scratch.max_batch, std::io::stdout());
     let mut say = |s: String| {
         let _ = writeln!(out, "{s}");
@@ -246,22 +269,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
             pos = end;
             if stops.first() == Some(&pos) {
                 stops.remove(0);
+                // every way starts to count afresh
+                if let Some(line) = model.attn.summary() {
+                    say(format!("work read {ic} up to {pos} {line}"));
+                }
                 if a.alone {
                     say(format!("attn {pos} {:.2} {:.2}", attention_alone(&model, pos, 1)?, attention_alone(&model, pos, batch.min(pos))?));
                 }
+                let start = Start::here(&model)?;
                 for round in 1..=a.rounds {
                     for way in &a.ways {
                         std::thread::sleep(std::time::Duration::from_secs(a.rest as u64));
                         switch(&mut model, way)?;
-                        let r = answer(&mut model, pos, chat[pos], a.n_gen, None)?;
+                        let r = answer(&mut model, &start, chat[pos], a.n_gen, None)?;
                         say(format!("at {way} {ic} {pos} {round} {:.2}", median(&r.ms)));
-                        if a.batches > 0 && pos >= batch {
-                            say(format!("batch {way} {ic} {pos} {round} {:.1} {batch}", read_again(&mut model, chat, pos, batch, a.batches)?));
-                        }
+                    }
+                    for way in a.ways.iter().filter(|_| a.batches > 0 && pos >= batch) {
+                        std::thread::sleep(std::time::Duration::from_secs(a.rest as u64));
+                        switch(&mut model, way)?;
+                        say(format!("batch {way} {ic} {pos} {round} {:.1} {batch}", read_again(&mut model, chat, pos, batch, a.batches, usize::MAX / 2)?));
+                    }
+                    // the next answers start from what the chosen way of reading left again
+                    switch(&mut model, &a.read)?;
+                    if a.batches > 0 && pos >= batch {
+                        read_again(&mut model, chat, pos, batch, 1, n - pos)?;
                     }
                 }
+                start.go_back(&mut model)?;
                 switch(&mut model, &a.read)?;
-                model.rollback_kv(pos);
             }
         }
         let speeds: Vec<String> = fifths.iter().map(|f| format!("{:.0}", f.0 as f64 / f.1.max(1e-9))).collect();
@@ -273,12 +308,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             say(format!("attn {n} {:.2} {:.2}", attention_alone(&model, n, 1)?, attention_alone(&model, n, batch.min(n))?));
         }
 
+        let start = Start::here(&model)?;
         let mut first: Vec<u32> = Vec::new();
         for round in 1..=a.rounds {
             for (iw, way) in a.ways.iter().enumerate() {
                 std::thread::sleep(std::time::Duration::from_secs(a.rest as u64));
                 switch(&mut model, way)?;
-                let own = answer(&mut model, n, chat[n], a.n_gen, None)?;
+                let own = answer(&mut model, &start, chat[n], a.n_gen, None)?;
                 if iw == 0 && round == 1 {
                     first = own.tokens.clone();
                 }
@@ -288,18 +324,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let same = if own.tokens == first {
                     first.len()
                 } else {
-                    let along = answer(&mut model, n, chat[n], a.n_gen, Some(&first))?;
+                    let along = answer(&mut model, &start, chat[n], a.n_gen, Some(&first))?;
                     along.tokens.iter().zip(&first).filter(|(x, y)| x == y).count()
                 };
-                if a.batches > 0 && n >= batch {
-                    say(format!("batch {way} {ic} {n} {round} {:.1} {batch}", read_again(&mut model, chat, n, batch, a.batches)?));
-                }
                 let ids: Vec<String> = own.tokens.iter().map(u32::to_string).collect();
                 say(format!("{way} {ic} {} {:.2} {same} {} | {}", n + 1, median(&own.ms), first.len(), ids.join(" ")));
                 if a.text && round == 1 {
                     let words = own.tokens.strip_suffix(own.tokens.last().filter(|t| model.tokenizer.is_stop(**t)).map_or(&[][..], std::slice::from_ref));
                     say(format!("text {way} {ic} {}", quoted(&model.tokenizer.decode(words.unwrap_or(&own.tokens)))));
                 }
+            }
+        }
+        for round in 1..=a.rounds {
+            for way in a.ways.iter().filter(|_| a.batches > 0 && n >= batch) {
+                std::thread::sleep(std::time::Duration::from_secs(a.rest as u64));
+                switch(&mut model, way)?;
+                say(format!("batch {way} {ic} {n} {round} {:.1} {batch}", read_again(&mut model, chat, n, batch, a.batches, usize::MAX / 2)?));
             }
         }
     }
