@@ -476,8 +476,8 @@ mod model {
         way(m, "shared");
         let (after_shared, shared) = (read(m, &prompt), reply(m, &more));
         let worst = normal.iter().zip(&shared).map(|(a, b)| error(b, a)).fold(error(&after_shared, &after), f64::max);
-        eprintln!("  shared reads change the output by {worst:.1e}");
-        assert!(if same { worst == 0.0 } else { worst < 2e-2 });
+        let first = error(&shared[0], &normal[0]);
+        assert!(if same { worst == 0.0 } else { worst < 2e-2 }, "assert: shared reads change the output by up to {worst:.1e}, after the prompt {:.1e}, first token {first:.1e}", error(&after_shared, &after));
         assert!(m.attn.stats.shared == prompt.len().div_ceil(m.scratch.max_batch) + n);
 
         // a share of 1 is the same as shared reads, and with less the first token after the prompt still reads everything
@@ -488,8 +488,8 @@ mod model {
         m.rollback_kv(start);
         let some = reply(m, &more);
         let part = m.attn.stats.read as f64 / m.attn.stats.all as f64;
-        eprintln!("  {:.2} of the past read, the output changes by {:.1e}", part, error(&some[n - 1], &shared[n - 1]));
-        assert!(some[0] == shared[0] && some[1] != shared[1] && m.attn.stats.full == 1 && part < 0.4);
+        let changed: Vec<String> = some.iter().zip(&shared).take(6).map(|(a, b)| format!("{:.1e}", error(a, b))).collect();
+        assert!(some[0] == shared[0] && some[1] != shared[1] && m.attn.stats.full == 1 && part < 0.4, "assert: {part:.2} of the past read, {} in full, changes {changed:?}", m.attn.stats.full);
 
         // once more, the same; what was remembered is gone after a rollback, to the same or to another place, and after a reset
         m.rollback_kv(start);
@@ -521,8 +521,7 @@ mod model {
         assert!(read(m, &long[..3000]) == short_all && m.attn.stats.batches_far == 0);
         let far = read(m, &long);
         let s = &m.attn.stats;
-        eprintln!("  {} of {} batches read {:.2} of the past, the output changes by {:.1e}", s.batches_far, s.batches, s.far_read as f64 / s.far_all as f64, error(&far, &all));
-        assert!(s.batches_far > 80 && (s.far_read as f64) < 0.45 * s.far_all as f64);
+        assert!(s.batches_far > 80 && (s.far_read as f64) < 0.45 * s.far_all as f64, "assert: {} of {} batches read {:.2} of the past", s.batches_far, s.batches, s.far_read as f64 / s.far_all as f64);
         assert!(far != all && read(m, &long) == far);
     }
 
@@ -576,7 +575,8 @@ mod model {
         assert!(m.attn.place.iter().filter(|&&p| p == Place::Original).count() == 6 && m.attn.place[5] == Place::Card);
         read(&mut m, &prompt);
         let some = reply(&mut m, &more);
-        assert!(normal.iter().zip(&some).all(|(a, b)| error(b, a) < 2e-2));
+        let worst = normal.iter().zip(&some).map(|(a, b)| error(b, a)).fold(0.0, f64::max);
+        assert!(worst < 2e-2, "assert: the output changes by {worst:.1e}");
     }
 
     // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0003
