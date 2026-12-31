@@ -1,3 +1,122 @@
+<!-- Changed in the fork rhodium-org/ferrous-llm: the first section was added, the rest is as in the original project. -->
+# This fork: long chats
+
+[rhodium-org/ferrous-llm](https://github.com/rhodium-org/ferrous-llm) is
+[rohitrppatil9188/ferrous-llm](https://github.com/rohitrppatil9188/ferrous-llm) v0.4.1 with three ways to look back at a long chat faster, and
+one to run without an NVIDIA card. **All are off by default, and without them the fork writes the same replies as the original, word for word.** From
+the heading *FerrousLLM* on this is the README of the original project; what it claims was not checked here.
+
+| Option | What it does | Replies | Use it |
+|---|---|---|---|
+| `--attn-shared` | Query heads that share keys and values read them once instead of once each, and the whole card takes part | the same up to rounding | always; from a few hundred tokens on it is faster |
+| `--attn-blocks SHARE` | For each new token, reads only a share of the past, in guided random blocks of 32 tokens | approximate below 1 | 0.25, when chats go beyond about 10000 tokens, or without a card from about 5000; not below 0.25 |
+| `--read-far N` | While a long prompt is read, every token sees its first 256 tokens, the newest 1024, and N random ones from in between | approximate | an experiment: faster, not judged yet for this engine |
+| `--backend cpu` | Runs a dense model on a machine without an NVIDIA card or driver | the same up to rounding | without a card |
+
+```bash
+ferrous-llm chat --model model.gguf --ctx 32768 --attn-shared                       # recommended
+ferrous-llm chat --model model.gguf --ctx 32768 --attn-shared --attn-blocks 0.25    # for very long chats, approximate
+ferrous-llm chat --model model.gguf --ctx 32768 --attn-shared --read-far 1024       # experimental
+```
+
+## Why
+
+For a new token the original attention gives every query head one group of 128 threads that walks over the whole past, step by step. In a short chat
+nobody notices. In a long one most of the card is idle and waits for memory: after 30000 tokens the next one takes 192 ms on an RTX 2060, nearly
+all of it for looking back. Shared reads cut the past into hundreds of strands that are read side by side, and read every row once for all heads that
+need it. That is where nearly all of the gain is, and it is exact.
+
+## Speed
+
+One token of a reply on an RTX 2060 (6 GB), Qwen2.5-1.5B-Instruct Q4_K_M, everything included, ms. The ways took turns; medians, and the rounds differ by 4% at most.
+
+| Tokens before | Original | `--attn-shared` | and `--attn-blocks 0.25` | and `--attn-blocks 0.125` |
+|---|---|---|---|---|
+| 50 | 5.0 | 4.9 | 4.9 | 4.9 |
+| 1000 | 10.9 | 4.9 | 5.0 | 5.0 |
+| 6000 | 42 | 5.3 | 5.1 | 5.0 |
+| 12000 | 80 | 5.8 | 5.2 | 5.1 |
+| 30000 | 193 | 7.5 | 5.6 | 5.3 |
+| 60000 | 380 | 10.3 | 6.5 | 5.7 |
+| 120000 | 756 | 15.8 | 8.4 | 6.9 |
+
+The model was trained for 32768 tokens, so the last two rows are about speed only. On an RTX 3090 the token after 30000 others takes 3.8 ms with
+`--attn-shared` instead of 191. A 7B model (Qwen2.5-7B-Instruct-1M Q4_K_M) on the RTX 2060 with 12000 tokens before: 94 ms, 19.6 ms, and 17.6 ms with
+a quarter read.
+
+## Replies
+
+26 long chats, answered in every way from the same memory, and complete replies scored by two blind readers (two different language models). Shared
+reads are exact but round differently, which already changes the wording of most replies, so they are the yardstick:
+
+| | Single facts, points of 75 | Quality 0-2 | Questions about a whole document, points of 31 | Quality 0-2 |
+|---|---|---|---|---|
+| Original | 68 | 1.40 | 22 | 1.42 |
+| `--attn-shared` | 69 | 1.43 | 21 | 1.42 |
+| `--attn-blocks 0.25` | 68 | 1.50 | 22.5 | 1.33 |
+| `--attn-blocks 0.125` | 70.5 | 1.50 | 18 | 0.83 |
+
+A quarter is as good as another rounding. Its answers about a whole document have as many points, but more often other ones than the original. An
+eighth is too little for such questions.
+
+## Reading long prompts
+
+A prompt of 30000 tokens on an RTX 2060: 272 s in the original, 88 s with `--attn-shared`, 66 s with `--read-far 1024`, which reads at an even speed
+however long the text is. What is left is mostly matrix products.
+
+Far tokens are an experiment. In our fork of llama.cpp, texts of 12000 to 30000 tokens kept their facts, but the replies moved away from the normal ones
+more often than by rounding, and a text of 120000 tokens lost facts. The replies of this engine are not judged yet. `--read-limit 16` lets no random block
+count more than 16 times, which is another experiment.
+
+## On the processor, and without a card
+
+`--backend cpu` needs no NVIDIA driver. Every layer, the last norm, the output head and the choice of the word are computed on the processor. It works for
+dense models: tested with Qwen 2 and, as tiny random models, with Gemma 3; Llama, Qwen 3, Gemma 2 and Phi 3 take the same path. Models with experts and
+hybrids still need a card, and a message says so. On the processor shared reads are always on, because they give the same bits as the original loops.
+
+```bash
+ferrous-llm chat --backend cpu --model model.gguf --ctx 32768 --attn-blocks 0.25
+```
+
+One token of a reply on a laptop with an Intel i5-8265U, 4 threads, everything included, ms, median of three rounds in turns:
+
+| Tokens before | Loops of the original | Shared reads (always on) | and `--attn-blocks 0.25` | and `--attn-blocks 0.125` |
+|---|---|---|---|---|
+| 1000 | 96 | 91 | 86 | 90 |
+| 6000 | 120 | 102 | 85 | 83 |
+| 12000 | 169 | 125 | 90 | 84 |
+| 30000 | 309 | 197 | 109 | 96 |
+
+About 80 ms of every token are matrix products and stay. Reading a prompt of 30000 tokens takes about 100 minutes with the original loops, 50 with shared
+reads, and 32 with `--read-far 1024`, not counting that a laptop slows down when it gets hot.
+
+## Limits
+
+- Tested on an RTX 2060, an RTX 3090 and a laptop without a card with Qwen2.5-1.5B-Instruct (Q4_K_M), timed with Qwen2.5-7B-Instruct-1M, and checked with
+  tiny models with random weights: all layers on the card, all on the processor, split between them, and with experts.
+- Heads of 64 or 128 values, and at most 8 query heads on one key head. Latent attention (DeepSeek), sliding windows, the hybrid Qwen 3.5 and Qwen 4
+  layers, attention sinks and capped scores keep the original attention, and a line at the start says so.
+- Speculative decoding reads everything, exactly.
+- The first token after a prompt or after `/clear` reads everything.
+
+## Check it
+
+With an option on, the summary has a line that shows whether it was at work: how much of the past was read, how often everything was read, and how long
+choosing took. `FERROUS_ATTN_SHARED=0` brings back the original loops on the processor.
+
+```bash
+ferrous-llm longchat --model model.gguf --chats long.txt --ways normal,shared,b0.25 --text    # each chat read once, answered in every way
+ferrous-llm attnbench 1000 6000 30000                                                         # the attention alone, original beside ours
+cargo test --release                                                                          # needs a card, like the original tests
+```
+
+The rules are those of [rhodium-org/llama.cpp](https://github.com/rhodium-org/llama.cpp) (`output-elimination`), and a test compares the choices with
+recorded ones. The code is in [src/attn](src/attn) and [kernels/attn_shared.cu](kernels/attn_shared.cu); the original files only got the hooks and say
+so in their first line. Why each part exists and how it is tested is in the graph in [idd](idd). Every timing, reply and score is in
+[llm-sampling-study](https://github.com/rhodium-org/llm-sampling-study/tree/ferrous/engines/ferrous-llm).
+
+---
+
 # FerrousLLM
 
 **A custom, from-scratch Rust AI engine built to run huge local LLMs fast on normal low-VRAM laptops (4 GB–8 GB GPU) on Windows & Linux.**
