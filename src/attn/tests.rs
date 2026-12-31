@@ -1,6 +1,6 @@
 //! Tests that need a card. Reference: the same sums in double precision, in plain loops.
 
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::blocks::{Pick, W, draw};
 use super::card::{Card, Job, Lists, Shape};
@@ -111,14 +111,14 @@ fn everything(cells: usize) -> Vec<Entry> {
 }
 
 /// One context for all tests here, one test at a time: every context takes a good part of a small card, and none is ever given back.
-fn setup() -> (MutexGuard<'static, ()>, &'static CudaContext, &'static GpuKernels) {
+fn setup() -> (MutexGuard<'static, ()>, &'static Arc<CudaContext>, &'static Arc<GpuKernels>) {
     static ONE: Mutex<()> = Mutex::new(());
-    static ALL: OnceLock<(CudaContext, GpuKernels)> = OnceLock::new();
+    static ALL: OnceLock<(Arc<CudaContext>, Arc<GpuKernels>)> = OnceLock::new();
     let guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let (cuda, kernels) = ALL.get_or_init(|| {
         let cuda = CudaContext::new(0).expect("CUDA init failed");
         let kernels = GpuKernels::load(&cuda).expect("PTX load failed");
-        (cuda, kernels)
+        (Arc::new(cuda), Arc::new(kernels))
     });
     cuda.make_current().unwrap();
     (guard, cuda, kernels)
@@ -286,6 +286,307 @@ fn a_prompt_can_be_read_with_one_list_per_layer() {
             let (want, _) = m.exact(q, i % s.n_heads / s.group(), cells - batch + i / s.n_heads, list);
             let e = error(&out[i * d..][..d], &want);
             assert!(e < 1e-4, "{e} in layer {layer}, row {i}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// Whole models, tiny and with random weights, written to a file for the test
+
+mod model {
+    use std::sync::Arc;
+
+    use super::super::{Options, Place};
+    use super::Rng;
+    use crate::cuda::CudaContext;
+    use crate::gpu_ops::GpuKernels;
+    use crate::model::{LayerStorage, LlmModel, LoadOptions};
+    use crate::profiler::RunStats;
+    use crate::quant::f32_to_f16;
+
+    const DIM: usize = 256;
+    const HEADS: usize = 4;
+    const KV: usize = 2;
+    const HEAD_DIM: usize = 64;
+    const FFN: usize = 512;
+    const VOCAB: usize = 300;
+    const LAYERS: usize = 4;
+
+    #[derive(Default)]
+    struct Gguf {
+        meta: Vec<u8>,
+        n_meta: u64,
+        infos: Vec<u8>,
+        n_tensors: u64,
+        data: Vec<u8>,
+    }
+
+    impl Gguf {
+        fn text(to: &mut Vec<u8>, s: &str) {
+            to.extend((s.len() as u64).to_le_bytes());
+            to.extend(s.as_bytes());
+        }
+
+        fn key(&mut self, name: &str, ty: u32) {
+            Self::text(&mut self.meta, name);
+            self.meta.extend(ty.to_le_bytes());
+            self.n_meta += 1;
+        }
+
+        fn number(&mut self, name: &str, x: usize) {
+            self.key(name, 4);
+            self.meta.extend((x as u32).to_le_bytes());
+        }
+
+        fn float(&mut self, name: &str, x: f32) {
+            self.key(name, 6);
+            self.meta.extend(x.to_le_bytes());
+        }
+
+        fn string(&mut self, name: &str, x: &str) {
+            self.key(name, 8);
+            Self::text(&mut self.meta, x);
+        }
+
+        /// dims as in the file, the length of a row first. Rows of more than one line as Q8_0, everything else as numbers
+        fn tensor(&mut self, name: &str, dims: &[usize], x: &[f32]) {
+            assert_eq!(x.len(), dims.iter().product::<usize>());
+            Self::text(&mut self.infos, name);
+            self.infos.extend((dims.len() as u32).to_le_bytes());
+            dims.iter().for_each(|&d| self.infos.extend((d as u64).to_le_bytes()));
+            self.data.resize(self.data.len().next_multiple_of(32), 0);
+            self.infos.extend((if dims.len() > 1 { 8u32 } else { 0 }).to_le_bytes());
+            self.infos.extend((self.data.len() as u64).to_le_bytes());
+            if dims.len() == 1 {
+                x.iter().for_each(|x| self.data.extend(x.to_le_bytes()));
+            } else {
+                for b in x.chunks_exact(32) {
+                    let d = b.iter().fold(0.0f32, |m, x| m.max(x.abs())) / 127.0;
+                    self.data.extend(f32_to_f16(d).to_le_bytes());
+                    self.data.extend(b.iter().map(|x| (x / d).round() as i8 as u8));
+                }
+            }
+            self.n_tensors += 1;
+        }
+
+        fn write(self, path: &std::path::Path) {
+            let mut f = b"GGUF".to_vec();
+            f.extend(3u32.to_le_bytes());
+            f.extend(self.n_tensors.to_le_bytes());
+            f.extend(self.n_meta.to_le_bytes());
+            f.extend(self.meta);
+            f.extend(self.infos);
+            f.resize(f.len().next_multiple_of(32), 0);
+            f.extend(self.data);
+            f.resize(f.len().next_multiple_of(4096) + 4096, 0);
+            std::fs::write(path, f).unwrap();
+        }
+    }
+
+    /// Gemma 3 has sliding windows in five of six layers.
+    fn write_model(path: &std::path::Path, arch: &str, layers: usize) {
+        let (mut g, mut rng) = (Gguf::default(), Rng(11));
+        g.string("general.architecture", arch);
+        for (k, x) in [("block_count", layers), ("embedding_length", DIM), ("feed_forward_length", FFN), ("attention.head_count", HEADS), ("attention.head_count_kv", KV), ("attention.key_length", HEAD_DIM), ("context_length", 32768), ("attention.sliding_window", 64)] {
+            g.number(&format!("{arch}.{k}"), x);
+        }
+        g.float(&format!("{arch}.attention.layer_norm_rms_epsilon"), 1e-6);
+        g.float(&format!("{arch}.rope.freq_base"), 10000.0);
+        g.string("tokenizer.ggml.model", "gpt2");
+        g.key("tokenizer.ggml.tokens", 9);
+        g.meta.extend(8u32.to_le_bytes());
+        g.meta.extend((VOCAB as u64).to_le_bytes());
+        (0..VOCAB).for_each(|i| Gguf::text(&mut g.meta, &format!("t{i}")));
+        let mut random = |n: usize, size: f32| -> Vec<f32> { (0..n).map(|_| rng.normal() * size).collect() };
+        let ones = |n: usize| vec![1.0; n];
+        g.tensor("token_embd.weight", &[DIM, VOCAB], &random(DIM * VOCAB, 1.0));
+        g.tensor("output_norm.weight", &[DIM], &ones(DIM));
+        let small = 1.0 / (DIM as f32).sqrt();
+        for l in 0..layers {
+            let mut t = |name: &str, dims: &[usize], x: Vec<f32>| g.tensor(&format!("blk.{l}.{name}.weight"), dims, &x);
+            // queries and keys large enough that a head looks at some tokens more than at others
+            t("attn_q", &[DIM, HEADS * HEAD_DIM], random(DIM * HEADS * HEAD_DIM, 1.8 * small));
+            t("attn_k", &[DIM, KV * HEAD_DIM], random(DIM * KV * HEAD_DIM, 1.8 * small));
+            t("attn_v", &[DIM, KV * HEAD_DIM], random(DIM * KV * HEAD_DIM, 2.0 * small));
+            t("attn_output", &[HEADS * HEAD_DIM, DIM], random(DIM * HEADS * HEAD_DIM, 2.0 * small));
+            t("ffn_gate", &[DIM, FFN], random(DIM * FFN, small));
+            t("ffn_up", &[DIM, FFN], random(DIM * FFN, small));
+            t("ffn_down", &[FFN, DIM], random(DIM * FFN, small));
+            t("attn_norm", &[DIM], ones(DIM));
+            t("ffn_norm", &[DIM], ones(DIM));
+            if arch == "gemma3" {
+                t("post_attention_norm", &[DIM], ones(DIM));
+                t("post_ffw_norm", &[DIM], ones(DIM));
+                t("attn_q_norm", &[HEAD_DIM], ones(HEAD_DIM));
+                t("attn_k_norm", &[HEAD_DIM], ones(HEAD_DIM));
+            }
+        }
+        g.write(path);
+    }
+
+    fn load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, opts: LoadOptions) -> LlmModel {
+        let path = std::env::temp_dir().join(format!("ferrous_attn_{arch}_{layers}_{}.gguf", std::process::id()));
+        write_model(&path, arch, layers);
+        let m = LlmModel::load(&path, cuda.clone(), kernels.clone(), &LoadOptions { max_ctx: 9000, cpu_threads: 4, ..opts }).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        m
+    }
+
+    fn text(n: usize) -> Vec<u32> {
+        let mut rng = Rng(5);
+        (0..n).map(|_| rng.below(VOCAB) as u32).collect()
+    }
+
+    fn way(m: &mut LlmModel, name: &str) {
+        m.set_attention(&Options::named(name).unwrap()).unwrap();
+    }
+
+    /// Reads a prompt from the start, returns what comes after it.
+    fn read(m: &mut LlmModel, tokens: &[u32]) -> Vec<f32> {
+        m.reset_cache().unwrap();
+        let (mut stats, batch) = (RunStats::default(), m.scratch.max_batch);
+        for (i, c) in tokens.chunks(batch).enumerate() {
+            if (i + 1) * batch < tokens.len() {
+                m.attn.more_follows();
+            }
+            m.forward_tokens(c, false, false, &mut stats).unwrap();
+        }
+        m.logits_row(0).to_vec()
+    }
+
+    /// Gives the tokens one by one, as new ones, returns what comes after each.
+    fn reply(m: &mut LlmModel, tokens: &[u32]) -> Vec<Vec<f32>> {
+        let mut stats = RunStats::default();
+        tokens.iter().map(|&t| { m.forward_tokens(&[t], true, false, &mut stats).unwrap(); m.logits_row(0).to_vec() }).collect()
+    }
+
+    fn error(a: &[f32], b: &[f32]) -> f64 {
+        let (x, y) = a.iter().zip(b).fold((0.0, 0.0), |(x, y), (&a, &b)| (x + (a as f64 - b as f64).powi(2), y + (b as f64).powi(2)));
+        assert!(x.is_finite() && y > 0.0);
+        (x / y).sqrt()
+    }
+
+    /// What has to hold wherever the layers are. `same`: shared reads give the bits of the original.
+    fn check_replies(m: &mut LlmModel, same: bool) {
+        let (prompt, more) = (text(1500), text(1540)[1500..].to_vec());
+        let (start, n) = (prompt.len(), more.len());
+        way(m, "normal");
+        let (after, normal) = (read(m, &prompt), reply(m, &more));
+
+        way(m, "shared");
+        let (after_shared, shared) = (read(m, &prompt), reply(m, &more));
+        let worst = normal.iter().zip(&shared).map(|(a, b)| error(b, a)).fold(error(&after_shared, &after), f64::max);
+        eprintln!("  shared reads change the output by {worst:.1e}");
+        assert!(if same { worst == 0.0 } else { worst < 2e-2 });
+        assert!(m.attn.stats.shared == prompt.len().div_ceil(m.scratch.max_batch) + n);
+
+        // a share of 1 is the same as shared reads, and with less the first token after the prompt still reads everything
+        m.rollback_kv(start);
+        way(m, "b1");
+        assert!(reply(m, &more) == shared && m.attn.stats.full == n);
+        way(m, "b0.25");
+        m.rollback_kv(start);
+        let some = reply(m, &more);
+        let part = m.attn.stats.read as f64 / m.attn.stats.all as f64;
+        eprintln!("  {:.2} of the past read, the output changes by {:.1e}", part, error(&some[n - 1], &shared[n - 1]));
+        assert!(some[0] == shared[0] && some[1] != shared[1] && m.attn.stats.full == 1 && part < 0.4);
+
+        // once more, the same; what was remembered is gone after a rollback, to the same or to another place, and after a reset
+        m.rollback_kv(start);
+        assert!(reply(m, &more) == some && m.attn.stats.full == 2);
+        m.rollback_kv(start + 7);
+        let again = reply(m, &more[7..]);
+        assert!(m.attn.stats.full == 3);
+        way(m, "shared");
+        m.rollback_kv(start + 7);
+        let _ = reply(m, &more[7..8]);
+        way(m, "b0.25");
+        read(m, &prompt[..700]);
+        assert!(m.attn.stats.full == 0);
+        reply(m, &more[..5]);
+        assert!(m.attn.stats.full == 1 && again.len() == n - 7);
+
+        // and without the option everything is as it was
+        way(m, "normal");
+        assert!(read(m, &prompt) == after && reply(m, &more) == normal);
+    }
+
+    fn check_reading(m: &mut LlmModel) {
+        let long = text(7000);
+        way(m, "shared");
+        let short_all = read(m, &long[..3000]);
+        let all = read(m, &long);
+        way(m, "shared+far1024");
+        // too short to gain anything: everything is read
+        assert!(read(m, &long[..3000]) == short_all && m.attn.stats.batches_far == 0);
+        let far = read(m, &long);
+        let s = &m.attn.stats;
+        eprintln!("  {} of {} batches read {:.2} of the past, the output changes by {:.1e}", s.batches_far, s.batches, s.far_read as f64 / s.far_all as f64, error(&far, &all));
+        assert!(s.batches_far > 80 && (s.far_read as f64) < 0.45 * s.far_all as f64);
+        assert!(far != all && read(m, &long) == far);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0002, ferrous-fork/REQ-0006, ferrous-fork/REQ-0009, ferrous-fork/REQ-0010, ferrous-fork/REQ-0011
+    #[test]
+    fn a_whole_model_on_the_card() {
+        let (_guard, cuda, kernels) = super::setup();
+        let mut m = load(cuda, kernels, "qwen2", LAYERS, LoadOptions::default());
+        assert!(m.gpu_layer_count == LAYERS);
+        check_replies(&mut m, false);
+        check_reading(&mut m);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0002, ferrous-fork/REQ-0005, ferrous-fork/REQ-0014
+    #[test]
+    fn a_whole_model_on_the_processor() {
+        let (_guard, cuda, kernels) = super::setup();
+        let mut m = load(cuda, kernels, "qwen2", LAYERS, LoadOptions { force_cpu_only: true, ..Default::default() });
+        assert!(m.gpu_layer_count == 0);
+        check_replies(&mut m, true);
+        check_reading(&mut m);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0014
+    #[test]
+    fn a_model_split_between_card_and_processor() {
+        let (_guard, cuda, kernels) = super::setup();
+        // the smallest memory that takes some of the layers
+        for mb in 1..200 {
+            let mut m = load(cuda, kernels, "qwen2", LAYERS, LoadOptions { vram_budget_mb: mb, ..Default::default() });
+            if m.gpu_layer_count == 0 {
+                continue;
+            }
+            assert!(m.gpu_layer_count < LAYERS && m.layers.iter().any(|l| matches!(l, LayerStorage::CpuTiered(_))));
+            check_replies(&mut m, false);
+            check_reading(&mut m);
+            assert!(m.attn.place.contains(&Place::Card) && m.attn.place.contains(&Place::Processor));
+            return;
+        }
+        panic!("no split found");
+    }
+
+    // tl: verifies ferrous-fork/REQ-0003
+    #[test]
+    fn layers_with_a_sliding_window_keep_the_normal_attention() {
+        let (_guard, cuda, kernels) = super::setup();
+        let mut m = load(cuda, kernels, "gemma3", 7, LoadOptions::default());
+        let (prompt, more) = (text(900), text(910)[900..].to_vec());
+        let (_, normal) = (read(&mut m, &prompt), reply(&mut m, &more));
+        way(&mut m, "shared+b1");
+        assert!(m.attn.place.iter().filter(|&&p| p == Place::Original).count() == 6 && m.attn.place[5] == Place::Card);
+        read(&mut m, &prompt);
+        let some = reply(&mut m, &more);
+        assert!(normal.iter().zip(&some).all(|(a, b)| error(b, a) < 2e-2));
+    }
+
+    // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0003
+    #[test]
+    fn options_say_what_is_wrong_with_them() {
+        assert!(!Options::default().any() && Options::named("normal").unwrap() == Options::default());
+        let o = Options::named("shared+b0.25+far1024").unwrap();
+        assert!(o.shared && o.blocks == Some(0.25) && o.read_far == Some(1024));
+        for bad in ["b0", "b1.5", "bx", "far", "fast", ""] {
+            assert!(Options::named(bad).is_err(), "{bad}");
         }
     }
 }

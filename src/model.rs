@@ -4462,6 +4462,39 @@ impl LlmModel {
                 f32_slice_to_f16_fast(&self.cpu_v[bi * kv_dim..(bi + 1) * kv_dim], &mut v_cache[dst_off..dst_off + kv_dim]);
             }
 
+            // Fork: keys and values are read once for the heads that share them, with the same bits as BARRIER 2 below, see src/attn/cpu.rs
+            if win_l == 0 && softcap == 0.0 && hd % 8 == 0 && crate::attn::cpu::enabled() {
+                let total_qh = b_cnt * n_heads;
+                let q_ptr = self.cpu_q.as_mut_ptr() as usize;
+                let (q_norm, cfg) = (meta.attn_q_norm.as_deref(), &self.cfg);
+                let freq_scale_l = layer_rope_freq_scale(cfg, l);
+                self.cpu_pool.parallel_for(|tid, nt| {
+                    for i in total_qh * tid / nt..total_qh * (tid + 1) / nt {
+                        let q = unsafe { std::slice::from_raw_parts_mut((q_ptr as *mut f32).add(i * hd), hd) };
+                        if let Some(qn) = q_norm {
+                            let ss: f32 = q.iter().map(|&v| v * v).sum();
+                            let sc = 1.0 / (ss / hd as f32 + eps).sqrt();
+                            for i in 0..hd {
+                                q[i] = q[i] * sc * qn[i];
+                            }
+                        }
+                        cpu_apply_rope_head_ex(q, start_pos + i / n_heads, cfg, freq_base_l, freq_scale_l, rf_cpu);
+                    }
+                });
+                let job = crate::attn::cpu::CpuJob {
+                    q: &self.cpu_q[..total_qh * hd],
+                    out: &mut self.cpu_attn_out[..total_qh * hd],
+                    k: k_cache.as_slice(),
+                    v: v_cache.as_slice(),
+                    n_heads,
+                    n_kv: kv_heads,
+                    head_dim: hd,
+                    pos: start_pos,
+                    batch: b_cnt,
+                    scale,
+                };
+                self.attn.on_processor(&self.cpu_pool, l, job);
+            } else
             // BARRIER 2: Parallel Q-Norm + RoPE(Q) + F16C AVX2 GQA Attention over all (bi, qh) heads!
             {
                 let total_qh = b_cnt * n_heads;

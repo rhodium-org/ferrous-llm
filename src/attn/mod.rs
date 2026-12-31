@@ -1,8 +1,8 @@
 //! What the fork rhodium-org/ferrous-llm adds to the attention: shared reads, guided blocks for replies, and a random butterfly for reading long
 //! prompts. The graph in `idd/` says why each part exists. None of this is in the original project.
 //!
-//! `model.rs` only has hooks: `begin` before a pass through the layers, `launch` where a layer's attention is launched, `end` after the last layer,
-//! and `forget` where the conversation goes back.
+//! `model.rs` only has hooks: `begin` before a pass through the layers, `launch` where a layer's attention is launched on the card, `end` after the last
+//! layer there, `on_processor` for layers that are not on the card, and `forget` where the conversation goes back.
 
 pub mod bench;
 pub mod blocks;
@@ -19,6 +19,7 @@ use crate::model::{LayerStorage, LlmModel};
 use crate::quant::CpuPool;
 use blocks::{KEEP, N_MIN, Pick, W, n_old};
 use card::{Card, Job, Lists, Shape};
+use cpu::CpuJob;
 use read::Entry;
 
 /// What was asked for. Without any of it the engine works as the original.
@@ -61,6 +62,15 @@ impl Options {
     }
 }
 
+/// Where the attention of a layer is computed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    /// by the original code, whatever was asked for
+    Original,
+    Card,
+    Processor,
+}
+
 /// The blocks of one key head of one layer.
 #[derive(Default)]
 struct List {
@@ -70,6 +80,20 @@ struct List {
     picks: Vec<Pick>,
     at: usize,
     tmp: Vec<f32>,
+}
+
+impl List {
+    /// Remembers how much attention the blocks held that were read. A weight was counted in.
+    fn learn(&mut self, shares: &[f32]) {
+        for (p, &s) in self.picks.iter().zip(shares) {
+            let h = &mut self.held[p.block as usize];
+            *h = (s / p.weight).max(KEEP * *h);
+        }
+    }
+}
+
+fn entry(p: &Pick) -> Entry {
+    Entry { block: p.block, log_weight: if p.weight > 1.0 { p.weight.ln() } else { 0.0 } }
 }
 
 #[derive(Default)]
@@ -90,13 +114,18 @@ struct Stats {
 pub struct Attention {
     opts: Options,
     card: Option<Card>,
-    /// layers whose attention runs on the card and can be taken over
-    on_card: Vec<bool>,
+    room: cpu::Room,
+    /// of every layer; empty as long as no option was asked for
+    place: Vec<Place>,
+    n_kv: usize,
     /// how this pass through the layers reads; `None`: the original attention
     pass: Option<Lists>,
     /// the next batch of a prompt is not the last one
     more_follows: bool,
+    /// [layer][key head], for a new token
     lists: Vec<List>,
+    /// [layer] for a batch of a prompt, only for layers on the processor
+    far: Vec<Vec<Entry>>,
     /// position of the token that would continue what `lists` remembers
     next: Option<usize>,
     /// the card was asked for a report about so many blocks
@@ -129,7 +158,7 @@ impl Attention {
     pub fn begin(&mut self, ctx: &CudaContext, pool: &CpuPool, pos: usize, batch: usize, is_reply: bool) -> Result<(), String> {
         let more_follows = std::mem::take(&mut self.more_follows);
         self.pass = None;
-        if self.card.is_none() {
+        if self.place.is_empty() {
             return Ok(());
         }
         let all = self.opts.shared.then_some(Lists::All);
@@ -153,28 +182,26 @@ impl Attention {
         Ok(())
     }
 
-    // tl: implements ferrous-fork/REQ-0006, ferrous-fork/REQ-0009, ferrous-fork/REQ-0011
+    // tl: implements ferrous-fork/REQ-0006, ferrous-fork/REQ-0009, ferrous-fork/REQ-0011, ferrous-fork/REQ-0014
     fn choose_for_token(&mut self, ctx: &CudaContext, pool: &CpuPool, share: f32, pos: usize) -> Result<Option<Lists>, String> {
-        let (t, Some(card)) = (Instant::now(), &mut self.card) else { return Ok(None) };
-        let (n_cells, n_kv) = (pos + 1, card.shape.n_kv);
+        let t = Instant::now();
+        let (n_cells, n_kv, place) = (pos + 1, self.n_kv, &self.place);
         let (n_all, n_old) = (n_cells.div_ceil(W), n_old(n_cells));
         let known = self.next == Some(pos);
-        let on_card = &self.on_card;
         // starting the threads is not worth it for little work
         let pool = (self.lists.len() * n_all > 8000).then_some(pool);
-        if known && self.report > 0 {
+        if let (true, Some(card)) = (known && self.report > 0, &self.card) {
             let shares = card.shares();
-            each(pool, &mut self.lists, |_, l| {
-                for (p, &s) in l.picks.iter().zip(&shares[l.at..]) {
-                    let h = &mut l.held[p.block as usize];
-                    *h = (s / p.weight).max(KEEP * *h); // the kernel counted the weight in
+            each(pool, &mut self.lists, |i, l| {
+                if place[i / n_kv] == Place::Card {
+                    l.learn(&shares[l.at..]);
                 }
             });
         }
         let some = known && share < 1.0 && n_old >= N_MIN;
         each(pool, &mut self.lists, |i, l| {
             l.picks.clear();
-            if !on_card[i / n_kv] {
+            if place[i / n_kv] == Place::Original {
                 return;
             }
             if !known {
@@ -185,59 +212,85 @@ impl Attention {
             }
             blocks::choose(share, if some { &l.held[..n_old] } else { &[] }, n_cells, seed(pos, i), &mut l.tmp, &mut l.picks);
         });
-        let (offs, entries) = card.lists();
-        let mut n = 0;
-        for (l, off) in self.lists.iter_mut().zip(offs.iter_mut()) {
-            *off = n as u32;
-            l.at = n;
-            n += l.picks.len();
-        }
-        offs[self.lists.len()] = n as u32;
-        let to = entries.as_mut_ptr() as usize;
-        each(pool, &mut self.lists, |_, l| {
-            for (k, p) in l.picks.iter().enumerate() {
-                let e = Entry { block: p.block, log_weight: if p.weight > 1.0 { p.weight.ln() } else { 0.0 } };
-                // the stretch from l.at on belongs to this list alone
-                unsafe { (to as *mut Entry).add(l.at + k).write(e) };
+        self.report = 0;
+        if let Some(card) = &mut self.card {
+            let (offs, entries) = card.lists();
+            let mut n = 0;
+            for (i, l) in self.lists.iter_mut().enumerate() {
+                offs[i] = n as u32;
+                l.at = n;
+                n += if place[i / n_kv] == Place::Card { l.picks.len() } else { 0 };
             }
-        });
-        card.send_lists(ctx, self.lists.len(), n)?;
+            offs[self.lists.len()] = n as u32;
+            let to = entries.as_mut_ptr() as usize;
+            each(pool, &mut self.lists, |i, l| {
+                if place[i / n_kv] == Place::Card {
+                    // the stretch from l.at on belongs to this list alone
+                    l.picks.iter().enumerate().for_each(|(k, p)| unsafe { (to as *mut Entry).add(l.at + k).write(entry(p)) });
+                }
+            });
+            card.send_lists(ctx, self.lists.len(), n)?;
+            self.report = n;
+        }
         self.next = Some(pos + 1);
-        self.report = n;
-        let all = on_card.iter().filter(|&&c| c).count() * n_kv * n_all;
-        self.stats.read += n;
+        let read: usize = self.lists.iter().map(|l| l.picks.len()).sum();
+        let all = place.iter().filter(|&&p| p != Place::Original).count() * n_kv * n_all;
+        self.stats.read += read;
         self.stats.all += all;
-        self.stats.full += (n == all) as usize;
+        self.stats.full += (read == all) as usize;
         self.stats.choosing += t.elapsed().as_secs_f64();
         Ok(Some(Lists::PerHead))
     }
 
-    // tl: implements ferrous-fork/REQ-0012
+    // tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0014
     fn choose_for_batch(&mut self, ctx: &CudaContext, far: usize, pos: usize, batch: usize) -> Result<Option<Lists>, String> {
-        let Some(card) = &mut self.card else { return Ok(None) };
-        let n_layers = card.shape.n_layers;
-        let (offs, entries) = card.lists();
-        let (mut list, mut n) = (Vec::new(), 0);
-        for l in 0..n_layers {
-            offs[l] = n as u32;
-            if self.on_card[l] {
-                read::choose(far, pos + batch, batch, seed(pos, l), &mut list);
-                entries[n..n + list.len()].copy_from_slice(&list);
-                n += list.len();
-                self.stats.far_all += (pos + batch).div_ceil(W);
+        let n_layers = self.place.len();
+        self.far.resize_with(n_layers, Vec::new);
+        for (l, list) in self.far.iter_mut().enumerate().filter(|(l, _)| self.place[*l] != Place::Original) {
+            read::choose(far, pos + batch, batch, seed(pos, l), list);
+            self.stats.far_read += list.len();
+            self.stats.far_all += (pos + batch).div_ceil(W);
+        }
+        if let Some(card) = &mut self.card {
+            let (offs, entries) = card.lists();
+            let mut n = 0;
+            for (l, list) in self.far.iter().enumerate() {
+                offs[l] = n as u32;
+                if self.place[l] == Place::Card {
+                    entries[n..n + list.len()].copy_from_slice(list);
+                    n += list.len();
+                }
+            }
+            offs[n_layers] = n as u32;
+            card.send_lists(ctx, n_layers, n)?;
+        }
+        self.stats.batches_far += 1;
+        Ok(Some(Lists::PerLayer))
+    }
+
+    /// The attention of a layer that is not on the card. Without an option, or for a layer that keeps the original attention, everything is read.
+    pub fn on_processor(&mut self, pool: &CpuPool, layer: usize, job: CpuJob) {
+        let n_kv = job.n_kv;
+        let pass = if self.place.get(layer) == Some(&Place::Processor) { self.pass } else { None };
+        match pass {
+            Some(Lists::PerHead) => {
+                let own = &mut self.lists[layer * n_kv..][..n_kv];
+                let entries: Vec<Vec<Entry>> = own.iter().map(|l| l.picks.iter().map(entry).collect()).collect();
+                cpu::attend(pool, job, &entries.iter().map(Vec::as_slice).collect::<Vec<_>>(), &mut self.room);
+                own.iter_mut().zip(&self.room.shares).for_each(|(l, s)| l.learn(s));
+            }
+            Some(Lists::PerLayer) => cpu::attend(pool, job, &vec![self.far[layer].as_slice(); n_kv], &mut self.room),
+            _ => {
+                let all: Vec<Entry> = (0..(job.pos + job.batch).div_ceil(W)).map(|b| Entry { block: b as u32, log_weight: 0.0 }).collect();
+                cpu::attend(pool, job, &vec![all.as_slice(); n_kv], &mut self.room);
             }
         }
-        offs[n_layers] = n as u32;
-        card.send_lists(ctx, n_layers, n)?;
-        self.stats.batches_far += 1;
-        self.stats.far_read += n;
-        Ok(Some(Lists::PerLayer))
     }
 
     /// Launches the attention of a layer, or says that the original one is wanted. May be called while a graph is recorded: nothing depends on the
     /// position or on the lengths of the lists, the kernels read them from the memory of the card.
     pub fn launch(&self, ctx: &CudaContext, mut job: Job) -> Result<bool, String> {
-        let (Some(lists), Some(card), Some(true)) = (self.pass, &self.card, self.on_card.get(job.layer)) else { return Ok(false) };
+        let (Some(lists), Some(card), Some(Place::Card)) = (self.pass, &self.card, self.place.get(job.layer)) else { return Ok(false) };
         job.lists = lists;
         card.launch(ctx, &job)?;
         Ok(true)
@@ -317,43 +370,41 @@ impl LlmModel {
         }
         self.drop_graphs()?;
         self.attn.opts = opts;
-        if !self.attn.opts.any() || self.attn.card.is_some() {
+        if !self.attn.opts.any() || !self.attn.place.is_empty() {
             return Ok(());
         }
         let c = &self.cfg;
-        let n_kv = c.kv_heads_per_layer.iter().copied().find(|&n| n > 0).unwrap_or(0);
+        let n_kv = c.kv_heads_per_layer.iter().copied().find(|&n| n > 0).unwrap_or(1);
         let shape = Shape { n_layers: c.n_layers, n_heads: c.n_heads, n_kv, head_dim: c.head_dim, max_seq: self.kv.max_seq, max_batch: self.scratch.max_batch };
-        let mut why = shape.refused();
-        if c.attn_logit_softcap > 0.0 {
-            why = Some("the scores are capped");
-        }
-        let (mut on_card, mut other) = (Vec::new(), None);
-        for (l, layer) in self.layers.iter().enumerate() {
-            let g = match layer {
-                LayerStorage::Gpu(g) => Some(g),
-                LayerStorage::CpuTiered(m) => m.boundary_gpu.as_deref(),
+        // what keeps a layer from being read in another way, and otherwise where it is
+        let place = |l: usize, layer: &LayerStorage| -> Result<Place, &'static str> {
+            let (gpu, window, sinks, attention) = match layer {
+                LayerStorage::Gpu(g) => (true, g.is_sliding_window, g.attn_sinks.is_some(), g.has_attn),
+                LayerStorage::CpuTiered(m) => (m.boundary_gpu.is_some(), m.is_sliding_window, false, true),
             };
-            let no = match g {
-                None => Some("on the processor"),
-                Some(g) if !g.has_attn => Some("no attention there"),
-                Some(g) if g.is_sliding_window => Some("sliding window"),
-                Some(g) if g.attn_sinks.is_some() => Some("attention sinks"),
-                Some(_) if c.kv_heads_per_layer[l] != n_kv => Some("another number of key heads"),
-                Some(_) => None,
-            };
-            on_card.push(no.is_none());
-            other = other.or(no.map(|w| (l, w)));
+            match shape.refused() {
+                _ if !attention => Err("no attention there"),
+                _ if c.attn_logit_softcap > 0.0 => Err("the scores are capped"),
+                _ if window => Err("sliding window"),
+                _ if sinks => Err("attention sinks"),
+                _ if c.kv_heads_per_layer[l] != n_kv => Err("another number of key heads"),
+                Some(why) if gpu => Err(why),
+                _ if gpu => Ok(Place::Card),
+                _ if c.head_dim % 8 != 0 || !cpu::enabled() => Err("shared reads on the processor are off"),
+                _ => Ok(Place::Processor),
+            }
+        };
+        let places: Vec<_> = self.layers.iter().enumerate().map(|(l, x)| place(l, x)).collect();
+        if let Some((l, why)) = places.iter().enumerate().find_map(|(l, p)| p.err().map(|w| (l, w))) {
+            let n = places.iter().filter(|p| p.is_err()).count();
+            eprintln!("[attn] {n} of {} layers keep the normal attention, the first is layer {l}: {why}", c.n_layers);
         }
-        if why.is_some() || !on_card.contains(&true) {
-            eprintln!("[attn] The normal attention is kept in all layers: {}", why.or(other.map(|o| o.1)).unwrap_or("no layer to work on"));
-            return Ok(());
-        }
-        if let Some((l, w)) = other {
-            eprintln!("[attn] {} of {} layers keep the normal attention, the first is layer {l}: {w}", on_card.iter().filter(|x| !**x).count(), c.n_layers);
-        }
+        self.attn.place = places.into_iter().map(|p| p.unwrap_or(Place::Original)).collect();
+        self.attn.n_kv = n_kv;
         self.attn.lists = (0..c.n_layers * n_kv).map(|_| List::default()).collect();
-        self.attn.on_card = on_card;
-        self.attn.card = Some(Card::new(&self.cuda, shape)?);
+        if self.attn.place.contains(&Place::Card) {
+            self.attn.card = Some(Card::new(&self.cuda, shape)?);
+        }
         Ok(())
     }
 }
