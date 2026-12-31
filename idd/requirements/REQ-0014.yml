@@ -13,7 +13,7 @@ links:
   stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
 - target: REQ-0012
   type: derives_from
-  stamp: sha256:4cd3074ca1dbdd8c7a5e5d3c658872f03692b0133430279a49ca7fe6cde963f5
+  stamp: sha256:369915968c1f1d5acc64aafc19b26c2f1bfda95a17279eb841b96226f304034e
 attrs:
   priority: should
   origin: ai
