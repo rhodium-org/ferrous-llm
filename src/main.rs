@@ -1,3 +1,4 @@
+// Changed in the fork rhodium-org/ferrous-llm: the command longchat.
 #![allow(dead_code)]
 mod cuda;
 mod deepseek;
@@ -7,6 +8,7 @@ mod direct_io_unix;
 mod gguf;
 mod gpu_ops;
 mod iq_tables;
+mod longchat;
 mod model;
 mod profiler;
 mod quant;
@@ -100,6 +102,7 @@ USAGE:
   ferrous-llm info    --model <file.gguf>
   ferrous-llm tokenize --model <file.gguf> --prompt <TEXT> [--chat] [--think|--no-think] [--no-bos]
   ferrous-llm logits  --model <file.gguf> (--tokens <CSV> | --prompt <TEXT>) [OPTIONS]
+  ferrous-llm longchat --model <file.gguf> --chats <FILE> [--ways A,B]   # fork: long chats answered in several ways, see src/longchat.rs
 
 OPTIONS:
   --model <PATH>        Path to GGUF v2/v3 model file
@@ -357,6 +360,10 @@ fn cmd_tokenize(cli: &CliArgs) -> Result<(), String> {
 }
 
 fn run_main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|c| c == "longchat") {
+        return longchat::run(&args[1..]);
+    }
     let cli = parse_args()?;
     if cli.cmd == "info" {
         return cmd_info(&cli.model);
