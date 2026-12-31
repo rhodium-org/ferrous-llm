@@ -26,9 +26,10 @@ pub fn applies(far: usize, n_cells: usize, n_tokens: usize, follows: usize) -> b
     follows >= LAST && n_tokens > 1 && n_cells >= 2 * list
 }
 
-/// The blocks that such a batch reads, in order. The tokens of the batch are the last of them.
-// tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0013
-pub fn choose(far: usize, n_cells: usize, n_tokens: usize, seed: u32, out: &mut Vec<Entry>) {
+/// The blocks that such a batch reads, in order. The tokens of the batch are the last of them. A drawn block counts one over its probability, but at
+/// most `limit` times.
+// tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0013, ferrous-fork/REQ-0027
+pub fn choose(far: usize, limit: f32, n_cells: usize, n_tokens: usize, seed: u32, out: &mut Vec<Entry>) {
     out.clear();
     let sure = |b: usize| Entry { block: b as u32, log_weight: 0.0 };
     let n_far = (n_cells - n_tokens - NEWEST - FIRST) / W; // blocks in between
@@ -44,7 +45,7 @@ pub fn choose(far: usize, n_cells: usize, n_tokens: usize, seed: u32, out: &mut 
         let u: Vec<f32> = std::iter::once(0.0).chain((0..n_far).map(|b| 1.0 / count[doubling(b) as usize] as f32)).collect();
         let mut picks: Vec<Pick> = Vec::new();
         draw(&u, (far / W) as f64, seed, &mut picks);
-        out.extend(picks[1..].iter().take(far / W).map(|p| Entry { block: (FIRST / W - 1) as u32 + p.block, log_weight: p.weight.ln() }));
+        out.extend(picks[1..].iter().take(far / W).map(|p| Entry { block: (FIRST / W - 1) as u32 + p.block, log_weight: p.weight.min(limit).ln() }));
     }
     out.extend((FIRST / W + n_far..n_cells.div_ceil(W)).map(sure));
 }
@@ -66,7 +67,7 @@ mod tests {
             if count == 0 {
                 continue;
             }
-            choose(far, n, t, w[4].parse().unwrap(), &mut list);
+            choose(far, f32::INFINITY, n, t, w[4].parse().unwrap(), &mut list);
             let (mut h, mut cells, mut lw) = (0xcbf29ce484222325u64, 0, 0.0);
             for e in &list {
                 for c in (e.block as usize * W..(e.block as usize + 1) * W).filter(|&c| c < n) {
@@ -80,6 +81,22 @@ mod tests {
         }
     }
 
+    // tl: verifies ferrous-fork/REQ-0027
+    #[test]
+    fn a_limit_changes_only_the_weights() {
+        let (mut free, mut limited, mut cut) = (Vec::new(), Vec::new(), 0);
+        for seed in 0..100 {
+            choose(1024, f32::INFINITY, 30000, 16, seed, &mut free);
+            choose(1024, 16.0, 30000, 16, seed, &mut limited);
+            assert_eq!(free.len(), limited.len());
+            for (f, l) in free.iter().zip(&limited) {
+                assert_eq!((f.block, f.log_weight.min(16f32.ln())), (l.block, l.log_weight));
+                cut += (l.log_weight < f.log_weight) as usize;
+            }
+        }
+        assert!(cut > 100, "some blocks of a long text are rarer than one in 16, here {cut}");
+    }
+
     // tl: verifies ferrous-fork/REQ-0012
     #[test]
     fn a_long_text_is_read_with_the_same_amount_as_a_short_one() {
@@ -88,7 +105,7 @@ mod tests {
             assert!(applies(1024, n, 16, 1000));
             let (mut near, mut far) = (0, 0);
             for seed in 0..500 {
-                choose(1024, n, 16, seed, &mut list);
+                choose(1024, f32::INFINITY, n, 16, seed, &mut list);
                 assert!(list.len() * W <= FIRST + 1024 + NEWEST + 3 * W);
                 assert!(list.windows(2).all(|w| w[0].block < w[1].block) && list.last().unwrap().block as usize == (n - 1) / W);
                 let drawn = |from: usize, to: usize| list.iter().filter(|e| (from..to).contains(&(e.block as usize * W))).count();

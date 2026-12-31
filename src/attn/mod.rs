@@ -31,6 +31,8 @@ pub struct Options {
     pub blocks: Option<f32>,
     /// `--read-far N`: tokens from in between that the tokens of a long prompt see
     pub read_far: Option<usize>,
+    /// the most that a block drawn for them counts; an experiment, only for `longchat`
+    pub read_limit: Option<f32>,
 }
 
 impl Options {
@@ -41,11 +43,12 @@ impl Options {
     pub fn check(self) -> Result<Self, String> {
         match self.blocks {
             Some(s) if !(s > 0.0 && s <= 1.0) => Err(format!("--attn-blocks needs a share above 0 and up to 1, not {s}")),
+            _ if self.read_limit.is_some_and(|x| self.read_far.is_none() || !(x >= 1.0)) => Err("a limit needs far tokens, and is at least 1".into()),
             _ => Ok(self),
         }
     }
 
-    /// A way of reading by its name in `longchat`: normal, shared, b0.25 (blocks), far1024, or several joined by +.
+    /// A way of reading by its name in `longchat`: normal, shared, b0.25 (blocks), far1024, max16 (a limit for far tokens), or several joined by +.
     pub fn named(way: &str) -> Result<Self, String> {
         let mut o = Self::default();
         for part in way.split('+') {
@@ -54,6 +57,7 @@ impl Options {
                 "normal" => {}
                 "shared" => o.shared = true,
                 _ if part.starts_with("far") => o.read_far = Some(part[3..].parse().map_err(|e: std::num::ParseIntError| bad(e.to_string()))?),
+                _ if part.starts_with("max") => o.read_limit = Some(part[3..].parse().map_err(|e: std::num::ParseFloatError| bad(e.to_string()))?),
                 _ if part.starts_with('b') => o.blocks = Some(part[1..].parse().map_err(|e: std::num::ParseFloatError| bad(e.to_string()))?),
                 _ => return Err(bad(String::new())),
             }
@@ -245,8 +249,9 @@ impl Attention {
     fn choose_for_batch(&mut self, ctx: &CudaContext, far: usize, pos: usize, batch: usize) -> Result<Option<Lists>, String> {
         let n_layers = self.place.len();
         self.far.resize_with(n_layers, Vec::new);
+        let limit = self.opts.read_limit.unwrap_or(f32::INFINITY);
         for (l, list) in self.far.iter_mut().enumerate().filter(|(l, _)| self.place[*l] != Place::Original) {
-            read::choose(far, pos + batch, batch, seed(pos, l), list);
+            read::choose(far, limit, pos + batch, batch, seed(pos, l), list);
             self.stats.far_read += list.len();
             self.stats.far_all += (pos + batch).div_ceil(W);
         }

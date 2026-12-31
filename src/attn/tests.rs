@@ -266,7 +266,7 @@ fn a_prompt_can_be_read_with_one_list_per_layer() {
         let mut at = 0;
         for l in 0..s.n_layers {
             let mut list = Vec::new();
-            super::read::choose(1024, cells, batch, l as u32, &mut list);
+            super::read::choose(1024, f32::INFINITY, cells, batch, l as u32, &mut list);
             offs[l] = at as u32;
             entries[at..at + list.len()].copy_from_slice(&list);
             at += list.len();

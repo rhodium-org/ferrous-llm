@@ -1,0 +1,15 @@
+uid: TEST-0027
+type: test
+status: proposed
+title: A limit changes the weights and nothing else
+text: 'a_limit_changes_only_the_weights: the same blocks are drawn, and each counts
+  the smaller of one over its probability and the limit.'
+normative: false
+links:
+- target: REQ-0027
+  type: verifies
+  stamp: sha256:8f9e2f7b683b628b5ef3caf065a1b7662721fc7eb902e38820078cd52d7275c6
+attrs:
+  method: automated
+  origin: ai
+key: 307e18aa-dd5d-4753-ae5e-68659b50c8e0

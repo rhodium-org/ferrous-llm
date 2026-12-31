@@ -10,7 +10,8 @@
 //!   text WAY CHAT "..."                                       with --text: the reply as a string in JSON, without the token that ends it
 //!   at WAY CHAT TOKENS ROUND MS                               with --at: the time per token when only so much was read
 //!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`
-//! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +
+//! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +. An
+//! experiment: far1024+max16, where no drawn block counts more than 16 times
 // tl: implements ferrous-fork/REQ-0016, ferrous-fork/REQ-0017
 
 use std::io::Write;

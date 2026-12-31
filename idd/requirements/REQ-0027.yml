@@ -1,0 +1,21 @@
+uid: REQ-0027
+type: requirement
+status: proposed
+title: Try a limit on the weight of rarely drawn blocks
+text: In longchat a way of reading can limit how often a drawn block counts, for
+  example far1024+max16. --read-far keeps one over the probability until complete
+  replies show that a limit is better.
+rationale: The same as llama-fork REQ-0025, where recorded attention at 29000 tokens
+  gave a mean error of 0.081 instead of 0.100 with a limit of 16, and answers to
+  texts of 120000 tokens suffered from full weights. No reply has been judged with
+  a limit yet. It is not an option of the program, because it either becomes the
+  rule of --read-far or goes again.
+normative: true
+links:
+- target: REQ-0012
+  type: derives_from
+  stamp: sha256:369915968c1f1d5acc64aafc19b26c2f1bfda95a17279eb841b96226f304034e
+attrs:
+  priority: could
+  origin: ai
+key: 7f7ffb50-273b-4258-8ec0-a6440e04dc41
