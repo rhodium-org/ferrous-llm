@@ -1,0 +1,15 @@
+uid: TEST-0008
+type: test
+status: proposed
+title: One list per layer for the tokens of a prompt
+text: 'a_prompt_can_be_read_with_one_list_per_layer: 16 tokens after 6974, against
+  double precision.'
+normative: false
+links:
+- target: REQ-0012
+  type: verifies
+  stamp: sha256:4cd3074ca1dbdd8c7a5e5d3c658872f03692b0133430279a49ca7fe6cde963f5
+attrs:
+  method: automated
+  origin: ai
+key: b55d9869-6fcd-42b3-b39a-f3e49b53e09a

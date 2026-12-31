@@ -1,0 +1,15 @@
+uid: TEST-0014
+type: test
+status: proposed
+title: A model split between card and processor
+text: 'a_model_split_between_card_and_processor: the same checks with some layers
+  on either side.'
+normative: false
+links:
+- target: REQ-0014
+  type: verifies
+  stamp: sha256:ae2bbabaeec03f29dae9a7d0f53a25403ed2978de973f4d479c251f81e6c7454
+attrs:
+  method: automated
+  origin: ai
+key: f36a5231-54dc-41fe-bb30-e08cc80014f4

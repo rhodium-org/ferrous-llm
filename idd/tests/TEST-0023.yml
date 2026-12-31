@@ -1,0 +1,16 @@
+uid: TEST-0023
+type: test
+status: proposed
+title: What was read before it was built
+text: 'build.rs, scripts and benchmarks/reproduce.ps1, and a search of the source
+  for programs it starts and connections it opens: it runs nvcc and opens none. Built
+  without a network.'
+normative: false
+links:
+- target: REQ-0022
+  type: verifies
+  stamp: sha256:6d5cc9cd8ee4354c6ca570db534e94043e9d8469bf5d7487720878799c71ce84
+attrs:
+  method: manual
+  origin: ai
+key: 1dd74be0-3442-44eb-82df-437addb73cb5

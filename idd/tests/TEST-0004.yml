@@ -1,0 +1,14 @@
+uid: TEST-0004
+type: test
+status: proposed
+title: Four values at once add up like one at a time
+text: 'four_at_once_add_up_like_one_at_a_time: bit for bit, for 70 lengths.'
+normative: false
+links:
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:a779a5908b06f96f030be4da50172ebe1c74045ca609be3254196c32d57a6689
+attrs:
+  method: automated
+  origin: ai
+key: 8460ccfc-7885-47a0-9a80-d2178ecb28e1

@@ -1,0 +1,18 @@
+uid: TEST-0017
+type: test
+status: proposed
+title: Several guesses at once read everything
+text: 'several_guesses_at_once_read_everything: a batch as in speculative decoding
+  between single tokens.'
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
+- target: REQ-0009
+  type: verifies
+  stamp: sha256:c0036259c50b363e4b014ae666d63ad1b6ddc6d704528546bc7b2dac1396dc8d
+attrs:
+  method: automated
+  origin: ai
+key: aee7bf48-6343-4c5b-8270-fbc04e7d2fee

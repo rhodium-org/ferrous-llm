@@ -1,0 +1,18 @@
+uid: TEST-0022
+type: test
+status: proposed
+title: The changes to files of the original project are small and marked
+text: git diff --stat against the tag v0.4.1, and the first line of every changed
+  file.
+normative: false
+links:
+- target: REQ-0021
+  type: verifies
+  stamp: sha256:fa8a7065d12cf467413b61461ef5119e7f223d411aa8c900d67f758c5b81ae53
+- target: REQ-0025
+  type: verifies
+  stamp: sha256:13f5e801365770a84ee4c8c60181c58c52cdc87364286b2b49898b949dc05643
+attrs:
+  method: manual
+  origin: ai
+key: 8b64f482-6609-4b60-84d5-051bf5ed9de8

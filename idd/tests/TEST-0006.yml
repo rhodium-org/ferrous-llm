@@ -1,0 +1,21 @@
+uid: TEST-0006
+type: test
+status: proposed
+title: Shared reads on the card against double precision
+text: 'shared_reads_match_double_precision_as_well_as_the_original_does: 1 to 8 query
+  heads per key head, heads of 64 and 128 values, one token and batches of 3 to 40,
+  1 to 2070 tokens before. The error stays below 0.0001 and below twice that of the
+  original kernel, and the result as Q8_1 is the one the original kernel for that
+  gives.'
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
+- target: REQ-0004
+  type: verifies
+  stamp: sha256:6ff3b146f174e0d97f6467f00b58575bd10a0a6d4d8ea9738e6e8a48a5cc2181
+attrs:
+  method: automated
+  origin: ai
+key: dae98cf8-c1eb-48e4-a66e-bb0274ad411b

@@ -81,7 +81,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         if original {
                             kernels.gqa_attention_f16(&ctx, q.ptr, k, v, 0, 0, out.ptr, 0, s.n_heads as i32, s.n_kv as i32, s.head_dim as i32, (n - batch) as i32, 0, 0, scale, batch as i32, stream)?;
                         } else {
-                            card.launch(&ctx, &Job { layer: l, q: q.ptr, k, v, out: out.ptr, out_q8: 0, start_pos: n - batch, d_pos: 0, batch, scale, lists })?;
+                            card.launch(&ctx, &Job { layer: l, q: q.ptr, k, v, out: out.ptr, out_q8: 0, start_pos: n - batch, d_pos: 0, batch, scale }, lists)?;
                         }
                     }
                     if lists == Lists::PerHead { card.launch_report(&ctx) } else { Ok(()) }

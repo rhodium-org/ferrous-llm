@@ -1,0 +1,22 @@
+uid: TEST-0019
+type: test
+status: proposed
+title: Times on a card that nothing else uses
+text: 'engines/ferrous-llm/timing.sh in llm-sampling-study: the original engine first,
+  then whole tokens with every way in turns, the attention alone, and reading a long
+  chat.'
+normative: false
+links:
+- target: REQ-0016
+  type: verifies
+  stamp: sha256:9ce3e695c665f5065c58963c0f718a946d3bed9a6548c479b2b60a5bb63fab91
+- target: REQ-0017
+  type: verifies
+  stamp: sha256:ce18c6202f00cb05895690608021424d3b356e0a0657e7239864ca7548b1bb58
+- target: REQ-0019
+  type: verifies
+  stamp: sha256:67203b5f8ec16b860bb87ecf9f2305e1a6bac0bde3d1419e34dee2d2ca866704
+attrs:
+  method: manual
+  origin: ai
+key: f680b6d3-bdb6-4536-84c7-3e574d809fd2

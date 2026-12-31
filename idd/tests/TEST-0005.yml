@@ -1,0 +1,15 @@
+uid: TEST-0005
+type: test
+status: proposed
+title: A long text is read with the same amount as a short one
+text: 'a_long_text_is_read_with_the_same_amount_as_a_short_one: 6000 to 120000 tokens,
+  and the picks get thinner further back.'
+normative: false
+links:
+- target: REQ-0012
+  type: verifies
+  stamp: sha256:4cd3074ca1dbdd8c7a5e5d3c658872f03692b0133430279a49ca7fe6cde963f5
+attrs:
+  method: automated
+  origin: ai
+key: 9dd55308-8560-4b45-a63e-9ec1c206c3b2

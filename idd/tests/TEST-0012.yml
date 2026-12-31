@@ -1,0 +1,21 @@
+uid: TEST-0012
+type: test
+status: proposed
+title: A model with experts
+text: 'a_model_with_experts: the same checks through the other path for recorded
+  graphs.'
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
+- target: REQ-0009
+  type: verifies
+  stamp: sha256:c0036259c50b363e4b014ae666d63ad1b6ddc6d704528546bc7b2dac1396dc8d
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:a779a5908b06f96f030be4da50172ebe1c74045ca609be3254196c32d57a6689
+attrs:
+  method: automated
+  origin: ai
+key: f1ee821d-d7a2-42c7-bdc2-885b401bc6e3

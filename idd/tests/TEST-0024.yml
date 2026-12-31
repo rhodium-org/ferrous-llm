@@ -1,0 +1,14 @@
+uid: TEST-0024
+type: test
+status: proposed
+title: A search for private words, paths and names finds nothing
+text: Run before every push.
+normative: false
+links:
+- target: REQ-0023
+  type: verifies
+  stamp: sha256:666030d2915af9409c48e439286feac811af039e80fff18c526660a871bdbde6
+attrs:
+  method: manual
+  origin: ai
+key: 4bd27d28-50cb-4906-b430-6dd0f06a7cfa

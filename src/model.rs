@@ -2237,8 +2237,9 @@ impl LlmModel {
         // Wave 7A: Fused GQA Attention + Direct Q8_1 Quantize (eliminates quantize_q8_1 launch & attn_out round-trip!)
         let fuse_q8 = ao.ty.uses_q8_1_gpu() && (head_dim & 31) == 0;
         let (out, out_q8) = if fuse_q8 { (0, self.scratch.x_q8.ptr) } else { (self.scratch.attn_out.ptr, 0) };
-        let job = crate::attn::job(l, self.scratch.q.ptr, kc.ptr, vc.ptr, out, out_q8, start_pos, d_pos_ptr, b_cnt, scale);
-        if !self.attn.launch(&self.cuda, job)? {
+        let (q, k, v) = (self.scratch.q.ptr, kc.ptr, vc.ptr);
+        let job = crate::attn::card::Job { layer: l, q, k, v, out, out_q8, start_pos, d_pos: d_pos_ptr, batch: b_cnt, scale };
+        if !self.attn.launch(&self.cuda, &job)? {
             self.kernels.gqa_attention_f16_softcap(
                 &self.cuda,
                 self.scratch.q.ptr,

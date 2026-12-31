@@ -1,0 +1,14 @@
+uid: TEST-0002
+type: test
+status: proposed
+title: Draws follow their probabilities and the weighted mean is right
+text: 'a_drawn_block_counts_one_over_its_probability: 20000 draws.'
+normative: false
+links:
+- target: REQ-0008
+  type: verifies
+  stamp: sha256:74eea6bd6e4f25cb335a614546f0a2952101dbc405c91a4b4bdf15348f24fe9c
+attrs:
+  method: automated
+  origin: ai
+key: 39dc4859-c7cf-4612-99d4-123bf678b638

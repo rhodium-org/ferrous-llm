@@ -1,0 +1,17 @@
+uid: TEST-0003
+type: test
+status: proposed
+title: What is certain is always read, and about the share in all
+text: 'what_is_certain_is_always_read: three lengths, 200 draws each.'
+normative: false
+links:
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
+- target: REQ-0007
+  type: verifies
+  stamp: sha256:d1fad6e2d5069992e7252305a7dfd8442f36a3209865f91c7d79cc9a3664ffc1
+attrs:
+  method: automated
+  origin: ai
+key: 2377d74f-0bcc-482f-94af-2805dd2c1597

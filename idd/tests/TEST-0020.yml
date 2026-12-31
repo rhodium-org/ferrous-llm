@@ -1,0 +1,15 @@
+uid: TEST-0020
+type: test
+status: proposed
+title: Blind readings cover every reply, a yardstick and a hidden copy
+text: 'engines/ferrous-llm/judge in llm-sampling-study: sheets, what the readers
+  were told, scores and tally.'
+normative: false
+links:
+- target: REQ-0018
+  type: verifies
+  stamp: sha256:960a199ba25f7078cdbc24fe122aa234cd04c494ee51af46c9cbb0edbc87ea1f
+attrs:
+  method: manual
+  origin: ai
+key: c41ee0d5-727a-4ede-b0b7-f6ab7f8f73f7

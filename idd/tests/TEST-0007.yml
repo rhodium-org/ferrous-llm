@@ -1,0 +1,22 @@
+uid: TEST-0007
+type: test
+status: proposed
+title: Chosen blocks on the card against double precision, with the report
+text: 'chosen_blocks_match_double_precision_and_are_reported: lists of other lengths
+  for every layer and key head, random weights. A list of everything gives the bits
+  of shared reads.'
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
+- target: REQ-0008
+  type: verifies
+  stamp: sha256:74eea6bd6e4f25cb335a614546f0a2952101dbc405c91a4b4bdf15348f24fe9c
+- target: REQ-0011
+  type: verifies
+  stamp: sha256:c06bb94e60b4d9849019d19b749a460e8f40f82f208cdcb5716258fab0f2354e
+attrs:
+  method: automated
+  origin: ai
+key: e83cb21b-fa12-4d64-ab23-c3d2e342fdcc

@@ -1,0 +1,41 @@
+uid: TEST-0011
+type: test
+status: proposed
+title: A whole model on the card
+text: 'a_whole_model_on_the_card: a tiny model with random weights. Shared reads
+  change its output by rounding only, a share of 1 gives their bits. With a quarter
+  only the first token after the prompt reads everything, and again after a rollback,
+  also to the same place, and after a reset. A second run gives the same bits, and
+  without an option the output is as before. Reading with far tokens starts at the
+  length it should and repeats to the bit. The line of statistics is there with an
+  option and not without.'
+normative: false
+links:
+- target: REQ-0001
+  type: verifies
+  stamp: sha256:d586a0f96eec8a948be720b3978fadb5ac01d1bc01c5012bfb528ec0555f9990
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
+- target: REQ-0006
+  type: verifies
+  stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
+- target: REQ-0009
+  type: verifies
+  stamp: sha256:c0036259c50b363e4b014ae666d63ad1b6ddc6d704528546bc7b2dac1396dc8d
+- target: REQ-0010
+  type: verifies
+  stamp: sha256:a779a5908b06f96f030be4da50172ebe1c74045ca609be3254196c32d57a6689
+- target: REQ-0011
+  type: verifies
+  stamp: sha256:c06bb94e60b4d9849019d19b749a460e8f40f82f208cdcb5716258fab0f2354e
+- target: REQ-0012
+  type: verifies
+  stamp: sha256:4cd3074ca1dbdd8c7a5e5d3c658872f03692b0133430279a49ca7fe6cde963f5
+- target: REQ-0015
+  type: verifies
+  stamp: sha256:29308314b134e34ebfefb2707302f740574693311df12d19282394e2ddc489ec
+attrs:
+  method: automated
+  origin: ai
+key: fe9959d1-06f1-4652-95ae-8b33e83581ae

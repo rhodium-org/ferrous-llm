@@ -1,0 +1,18 @@
+uid: TEST-0010
+type: test
+status: proposed
+title: Chosen blocks on the processor against double precision
+text: 'chosen_blocks_on_the_processor_match_double_precision: one token and 16, another
+  list for each key head, and the report.'
+normative: false
+links:
+- target: REQ-0008
+  type: verifies
+  stamp: sha256:74eea6bd6e4f25cb335a614546f0a2952101dbc405c91a4b4bdf15348f24fe9c
+- target: REQ-0014
+  type: verifies
+  stamp: sha256:ae2bbabaeec03f29dae9a7d0f53a25403ed2978de973f4d479c251f81e6c7454
+attrs:
+  method: automated
+  origin: ai
+key: eeca34ad-daa2-4203-8b8c-089b17a30cb5

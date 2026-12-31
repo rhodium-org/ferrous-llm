@@ -151,12 +151,12 @@ fn shared_reads_match_double_precision_as_well_as_the_original_does() {
                 GpuBuf::alloc(cuda, n / 32 * 40).unwrap(),
             );
             let job = |out, out_q8, d_pos, start_pos| Job {
-                layer: 1, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out, out_q8, start_pos, d_pos, batch, scale: m.scale, lists: Lists::All,
+                layer: 1, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out, out_q8, start_pos, d_pos, batch, scale: m.scale,
             };
-            card.launch(cuda, &job(out.ptr, 0, 0, pos)).unwrap();
+            card.launch(cuda, &job(out.ptr, 0, 0, pos), Lists::All).unwrap();
             // the position from the memory of the card, and the result as Q8_1
             let d_pos = GpuBuf::from_bytes(cuda, bytes(&[pos as i32])).unwrap();
-            card.launch(cuda, &job(0, q8.ptr, d_pos.ptr, 7)).unwrap();
+            card.launch(cuda, &job(0, q8.ptr, d_pos.ptr, 7), Lists::All).unwrap();
             kernels.quantize_q8_1(cuda, out.ptr, q8_of_out.ptr, (s.n_heads * d) as i32, batch as i32, cuda.compute_stream).unwrap();
             kernels
                 .gqa_attention_f16(cuda, gq.ptr, m.gk.ptr, m.gv.ptr, 0, 0, old.ptr, 0, s.n_heads as i32, s.n_kv as i32, d as i32, pos as i32, 0, 0, m.scale, batch as i32, cuda.compute_stream)
@@ -221,9 +221,9 @@ fn chosen_blocks_match_double_precision_and_are_reported() {
             for layer in 0..s.n_layers {
                 let q = m.queries(pos, 1, &mut rng);
                 let (gq, out, all) = (GpuBuf::from_f32(cuda, &q).unwrap(), GpuBuf::alloc(cuda, q.len() * 4).unwrap(), GpuBuf::alloc(cuda, q.len() * 4).unwrap());
-                let job = |out, lists| Job { layer, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out, out_q8: 0, start_pos: 0, d_pos: d_pos.ptr, batch: 1, scale: m.scale, lists };
-                card.launch(cuda, &job(all.ptr, Lists::All)).unwrap();
-                card.launch(cuda, &job(out.ptr, Lists::PerHead)).unwrap();
+                let job = |out| Job { layer, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out, out_q8: 0, start_pos: 0, d_pos: d_pos.ptr, batch: 1, scale: m.scale };
+                card.launch(cuda, &job(all.ptr), Lists::All).unwrap();
+                card.launch(cuda, &job(out.ptr), Lists::PerHead).unwrap();
                 cuda.sync().unwrap();
                 results.push((q, fetch::<f32>(cuda, &out, s.n_heads * d), fetch::<f32>(cuda, &all, s.n_heads * d)));
             }
@@ -278,8 +278,8 @@ fn a_prompt_can_be_read_with_one_list_per_layer() {
     let q = m.queries(cells - batch, batch, &mut rng);
     let (gq, out) = (GpuBuf::from_f32(cuda, &q).unwrap(), GpuBuf::alloc(cuda, q.len() * 4).unwrap());
     for (layer, list) in lists.iter().enumerate() {
-        let job = Job { layer, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out: out.ptr, out_q8: 0, start_pos: cells - batch, d_pos: 0, batch, scale: m.scale, lists: Lists::PerLayer };
-        card.launch(cuda, &job).unwrap();
+        let job = Job { layer, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out: out.ptr, out_q8: 0, start_pos: cells - batch, d_pos: 0, batch, scale: m.scale };
+        card.launch(cuda, &job, Lists::PerLayer).unwrap();
         cuda.sync().unwrap();
         let out = fetch::<f32>(cuda, &out, q.len());
         for (i, q) in q.chunks_exact(d).enumerate() {
@@ -524,9 +524,13 @@ mod model {
         reply(m, &more[..5]);
         assert!(m.attn.stats.full == 1 && again.len() == n - 7);
 
-        // and without the option everything is as it was
+        // the line that shows it
+        let line = m.attn.summary().unwrap();
+        assert!(line.contains("% of the past read for 5 tokens, 1 of them in full"), "{line}");
+
+        // and without the option everything is as it was, and nothing is said
         way(m, "normal");
-        assert!(read(m, &prompt) == after && reply(m, &more) == normal);
+        assert!(read(m, &prompt) == after && reply(m, &more) == normal && m.attn.summary().is_none());
     }
 
     fn check_reading(m: &mut LlmModel) {
@@ -543,7 +547,7 @@ mod model {
         assert!(far != all && read(m, &long) == far);
     }
 
-    // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0002, ferrous-fork/REQ-0006, ferrous-fork/REQ-0009, ferrous-fork/REQ-0010, ferrous-fork/REQ-0011
+    // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0002, ferrous-fork/REQ-0006, ferrous-fork/REQ-0009, ferrous-fork/REQ-0010, ferrous-fork/REQ-0011, ferrous-fork/REQ-0015
     #[test]
     fn a_whole_model_on_the_card() {
         let (_guard, cuda, kernels) = super::setup();

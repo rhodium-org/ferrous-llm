@@ -14,7 +14,7 @@ mod tests;
 
 use std::time::Instant;
 
-use crate::cuda::{CuDevicePtr, CudaContext};
+use crate::cuda::CudaContext;
 use crate::model::{LayerStorage, LlmModel};
 use crate::quant::CpuPool;
 use blocks::{KEEP, N_MIN, Pick, W, n_old};
@@ -288,10 +288,9 @@ impl Attention {
 
     /// Launches the attention of a layer, or says that the original one is wanted. May be called while a graph is recorded: nothing depends on the
     /// position or on the lengths of the lists, the kernels read them from the memory of the card.
-    pub fn launch(&self, ctx: &CudaContext, mut job: Job) -> Result<bool, String> {
+    pub fn launch(&self, ctx: &CudaContext, job: &Job) -> Result<bool, String> {
         let (Some(lists), Some(card), Some(Place::Card)) = (self.pass, &self.card, self.place.get(job.layer)) else { return Ok(false) };
-        job.lists = lists;
-        card.launch(ctx, &job)?;
+        card.launch(ctx, job, lists)?;
         Ok(true)
     }
 
@@ -349,12 +348,6 @@ impl Attention {
             c.free(ctx);
         }
     }
-}
-
-/// The addresses of one layer's attention, as `launch_gpu_attn_block` has them.
-#[allow(clippy::too_many_arguments)]
-pub fn job(layer: usize, q: CuDevicePtr, k: CuDevicePtr, v: CuDevicePtr, out: CuDevicePtr, out_q8: CuDevicePtr, start_pos: usize, d_pos: CuDevicePtr, batch: usize, scale: f32) -> Job {
-    Job { layer, q, k, v, out, out_q8, start_pos, d_pos, batch, scale, lists: Lists::All }
 }
 
 impl LlmModel {

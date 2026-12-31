@@ -1,0 +1,15 @@
+uid: TEST-0015
+type: test
+status: proposed
+title: Layers with a sliding window keep the normal attention
+text: 'layers_with_a_sliding_window_keep_the_normal_attention: a tiny Gemma 3 with
+  six such layers of seven.'
+normative: false
+links:
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:8314000b50ad01d0e2a88bf02bd0a9afa712943f72eebbca9a78c92899c84439
+attrs:
+  method: automated
+  origin: ai
+key: 2ca76548-b52f-4f3e-8d53-f2abe41af5bf

@@ -1,0 +1,14 @@
+uid: TEST-0021
+type: test
+status: proposed
+title: The engine's own tests
+text: 'cargo test on a card: the 22 tests of the original project.'
+normative: false
+links:
+- target: REQ-0020
+  type: verifies
+  stamp: sha256:377722bde758e16736cd8fd0bf9399d02caf06af89b158c1f6297286d0023baa
+attrs:
+  method: automated
+  origin: ai
+key: 4d36b6b8-f5d0-46c3-9ddc-492d85b76414

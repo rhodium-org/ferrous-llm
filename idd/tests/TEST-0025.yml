@@ -1,0 +1,15 @@
+uid: TEST-0025
+type: test
+status: proposed
+title: Nothing from this fork reached the original project
+text: Its issues, requests and discussions; the push address of the original is switched
+  off in the working copy.
+normative: false
+links:
+- target: REQ-0024
+  type: verifies
+  stamp: sha256:0228d70b2f28c554d56923f11d1490fccf06f89cfebdb987a783d65c43a899ea
+attrs:
+  method: manual
+  origin: ai
+key: d3aa3f43-df21-41b1-9914-4e50f8686e0e

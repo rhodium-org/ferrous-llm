@@ -1,0 +1,17 @@
+uid: TEST-0001
+type: test
+status: proposed
+title: The same choices as the code of the llama.cpp fork
+text: 'blocks_are_chosen_as_in_the_llama_cpp_fork and far_blocks_are_chosen_as_in_the_llama_cpp_fork:
+  288 choices of blocks for a new token and 72 for reading, recorded with testdata/choices.cpp
+  from the original code, for six lengths, four shares, three seeds and four kinds
+  of attention.'
+normative: false
+links:
+- target: REQ-0013
+  type: verifies
+  stamp: sha256:f03272efe39198f4492141a6fb047e8784cda24949cd5921c3fc24f9ed54b98c
+attrs:
+  method: automated
+  origin: ai
+key: c68fc64e-93fe-41e9-bc09-4393075c5abc

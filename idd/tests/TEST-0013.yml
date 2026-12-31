@@ -1,0 +1,21 @@
+uid: TEST-0013
+type: test
+status: proposed
+title: A whole model on the processor
+text: 'a_whole_model_on_the_processor: the same checks, and shared reads give the
+  output of the original attention bit for bit.'
+normative: false
+links:
+- target: REQ-0002
+  type: verifies
+  stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
+- target: REQ-0005
+  type: verifies
+  stamp: sha256:5fc5e81f840b1f1e343f5f3f8b9ab3c32e6f3b0e66ee134501b75d9bbe2ba81f
+- target: REQ-0014
+  type: verifies
+  stamp: sha256:ae2bbabaeec03f29dae9a7d0f53a25403ed2978de973f4d479c251f81e6c7454
+attrs:
+  method: automated
+  origin: ai
+key: 6ecf0888-bcf4-4250-a5ad-59ad69be5a52

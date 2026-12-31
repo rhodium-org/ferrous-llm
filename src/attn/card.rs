@@ -68,7 +68,6 @@ pub struct Job {
     pub d_pos: CuDevicePtr,
     pub batch: usize,
     pub scale: f32,
-    pub lists: Lists,
 }
 
 pub struct Card {
@@ -146,19 +145,19 @@ impl Card {
     }
 
     // tl: implements ferrous-fork/REQ-0004
-    pub fn launch(&self, ctx: &CudaContext, j: &Job) -> Result<(), String> {
+    pub fn launch(&self, ctx: &CudaContext, j: &Job, lists: Lists) -> Result<(), String> {
         let s = &self.shape;
         if j.batch == 0 || j.batch > s.max_batch || j.layer >= s.n_layers {
             return Err(format!("shared reads: a batch of {} in layer {} was not planned for", j.batch, j.layer));
         }
         let parts = Self::cut(self.units, s.n_kv, j.batch);
-        let (offs, entries, mass) = match j.lists {
+        let (offs, entries, mass) = match lists {
             Lists::All => (0, 0, 0),
             Lists::PerHead => (self.offs.ptr, self.entries.ptr, self.mass.ptr),
             Lists::PerLayer => (self.offs.ptr, self.entries.ptr, 0),
         };
-        let per_head = (j.lists == Lists::PerHead) as i32;
-        let list = (if j.lists == Lists::PerHead { j.layer * s.n_kv } else { j.layer }) as i32;
+        let per_head = (lists == Lists::PerHead) as i32;
+        let list = (if lists == Lists::PerHead { j.layer * s.n_kv } else { j.layer }) as i32;
         let (n_kv, start, batch, n_parts) = (s.n_kv as i32, j.start_pos as i32, j.batch as i32, parts as i32);
         let total = self.total.ptr + (j.layer * s.n_heads * 8) as u64;
         let (n_q, head_dim) = (s.n_heads as i32, s.head_dim as i32);
