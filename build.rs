@@ -1,3 +1,4 @@
+// Changed in the fork rhodium-org/ferrous-llm: also compiles kernels/attn_shared.cu.
 use std::env;
 #[cfg(windows)]
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -82,7 +83,7 @@ fn compile_with_nvrtc(
         let opt_fast = CString::new("--use_fast_math").unwrap();
         let opts = [opt_arch.as_ptr(), opt_fast.as_ptr()];
 
-        for cu_name in &["quant_gemv.cu", "ops.cu", "attention.cu", "qwen4.cu"] {
+        for cu_name in &["quant_gemv.cu", "ops.cu", "attention.cu", "qwen4.cu", "attn_shared.cu"] {
             let src_path = kernels_dir.join(cu_name);
             if !src_path.exists() {
                 continue;
@@ -147,6 +148,7 @@ fn main() {
     println!("cargo:rerun-if-changed=kernels/ops.cu");
     println!("cargo:rerun-if-changed=kernels/attention.cu");
     println!("cargo:rerun-if-changed=kernels/qwen4.cu");
+    println!("cargo:rerun-if-changed=kernels/attn_shared.cu");
     println!("cargo:rerun-if-changed=build.rs");
 
     println!("cargo:rerun-if-env-changed=CUDA_PATH");
@@ -260,7 +262,7 @@ fn main() {
 
     let arch_flag = format!("-arch={cuda_arch}");
 
-    for cu_name in &["quant_gemv.cu", "ops.cu", "attention.cu", "qwen4.cu"] {
+    for cu_name in &["quant_gemv.cu", "ops.cu", "attention.cu", "qwen4.cu", "attn_shared.cu"] {
         let src = kernels_dir.join(cu_name);
         if !src.exists() {
             continue;

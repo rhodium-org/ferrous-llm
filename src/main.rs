@@ -1,4 +1,4 @@
-// Changed in the fork rhodium-org/ferrous-llm: the command longchat.
+// Changed in the fork rhodium-org/ferrous-llm: the command longchat, the options --attn-shared, --attn-blocks and --read-far.
 #![allow(dead_code)]
 mod attn;
 mod cuda;
@@ -127,6 +127,11 @@ OPTIONS:
   --think / --no-think  Enable or suppress <think> reasoning block (when supported)
   --no-preload          Disable startup MoE cache pre-warming (for cold-start A/B tests)
   --cpu-only            Force tiered CPU/NVMe path for dense layers (testing)
+
+LONG CHATS (this fork, all off by default):
+  --attn-shared         Read keys and values once for all heads that share them: faster, exact up to rounding
+  --attn-blocks <F>     For a new token, read only this share of the past, in guided random blocks: approximate, 0.25 recommended
+  --read-far <N>        While a long prompt is read, see its start, the newest tokens and N random ones from in between: approximate, 1024 recommended
 "#
     );
 }
@@ -160,6 +165,7 @@ struct CliArgs {
     cpu_only: bool,
     think: Option<bool>,
     preload: bool,
+    attn: attn::Options,
 }
 
 fn parse_args() -> Result<CliArgs, String> {
@@ -204,6 +210,7 @@ fn parse_args() -> Result<CliArgs, String> {
         cpu_only: false,
         think: None,
         preload: true,
+        attn: attn::Options::default(),
     };
 
     let mut temp_explicit = false;
@@ -245,6 +252,9 @@ fn parse_args() -> Result<CliArgs, String> {
             "--think" => { cli.think = Some(true); i += 1; }
             "--no-think" => { cli.think = Some(false); i += 1; }
             "--no-preload" => { cli.preload = false; i += 1; }
+            "--attn-shared" => { cli.attn.shared = true; i += 1; }
+            "--attn-blocks" => { cli.attn.blocks = Some(next(i)?.parse().map_err(|_| "bad --attn-blocks")?); i += 2; }
+            "--read-far" => { cli.attn.read_far = Some(next(i)?.parse().map_err(|_| "bad --read-far")?); i += 2; }
             other => return Err(format!("Unknown argument: {other}")),
         }
     }
@@ -360,6 +370,13 @@ fn cmd_tokenize(cli: &CliArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// The line that shows whether an option for long chats was at work.
+fn show_attention(model: &LlmModel) {
+    if let Some(line) = model.attn.summary() {
+        eprintln!("{line}");
+    }
+}
+
 fn run_main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|c| c == "longchat") {
@@ -411,6 +428,11 @@ fn run_main() -> Result<(), String> {
         }
         arch_str
     };
+
+    let _ = cli.attn.clone().check()?;
+    if cli.attn.any() && matches!(peek_arch.as_str(), "deepseek2" | "qwen35" | "qwen4exp") {
+        eprintln!("[attn] {peek_arch} keeps the normal attention: it has another kind than --attn-shared, --attn-blocks and --read-far work on");
+    }
 
     // Detect DeepSeek-V2 / V3 / R1 / Moonlight (`deepseek2`) MLA + MoE architecture early!
     if peek_arch == "deepseek2" {
@@ -1175,6 +1197,7 @@ fn run_main() -> Result<(), String> {
         preload: cli.preload,
     };
     let mut model = LlmModel::load(&cli.model, Arc::clone(&cuda), Arc::clone(&kernels), &t_opts)?;
+    model.set_attention(&cli.attn)?;
 
     let prompt_tokens = if let Some(ref csv) = cli.tokens_csv {
         parse_tokens_csv(csv)?
@@ -1260,6 +1283,7 @@ fn run_main() -> Result<(), String> {
                     "/stats" => {
                         if let Some(ref st) = last_stats {
                             st.print_summary(true);
+                            show_attention(&model);
                         } else {
                             eprintln!("[chat] No turns run yet.");
                         }
@@ -1360,6 +1384,7 @@ fn run_main() -> Result<(), String> {
             )?;
             printer.finish();
             stats.print_summary(false);
+            show_attention(&model);
             Ok(())
         }
         "profile" => {
@@ -1375,6 +1400,7 @@ fn run_main() -> Result<(), String> {
             )?;
             println!("{}", model.tokenizer.decode(&gen_toks));
             stats.print_summary(true);
+            show_attention(&model);
             Ok(())
         }
         "bench" => {
@@ -1535,6 +1561,7 @@ fn run_main() -> Result<(), String> {
             println!("\n--- Sample Output ---\n{sample_out}\n---------------------");
             if let Some(st) = last_stats {
                 st.print_summary(true);
+                show_attention(&model);
                 eprintln!("Bench Summary ({runs} runs): avg={:.2} T/s | peak={:.2} T/s", sum_tps / runs as f64, best_tps);
             }
             Ok(())

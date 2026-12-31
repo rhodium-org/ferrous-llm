@@ -8,12 +8,15 @@
 //!   WAY CHAT TOKENS MS SAME N | token ids of the reply        MS: median per token. SAME: how often of N times the next word is the one of the
 //!                                                             first way, when both follow the reply of the first way
 //!   at WAY CHAT TOKENS ROUND MS                               with --at: the time per token when only so much was read
+//!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`
+//! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +
 // tl: implements ferrous-fork/REQ-0016, ferrous-fork/REQ-0017
 
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::attn::Options;
 use crate::cuda::CudaContext;
 use crate::gpu_ops::GpuKernels;
 use crate::model::{LayerStorage, LlmModel, LoadOptions};
@@ -100,11 +103,8 @@ fn read_chats(path: &str) -> Result<Vec<Vec<u32>>, String> {
 }
 
 /// Makes the model read or answer in the way called so.
-fn switch(_model: &mut LlmModel, way: &str) -> Result<(), String> {
-    match way {
-        "normal" => Ok(()),
-        _ => Err(format!("unknown way '{way}'")),
-    }
+fn switch(model: &mut LlmModel, way: &str) -> Result<(), String> {
+    model.set_attention(&Options::named(way)?)
 }
 
 pub fn median(v: &[f64]) -> f64 {
@@ -192,6 +192,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 end = end.min(s);
             }
             let t = Instant::now();
+            if end < n {
+                model.attn.more_follows();
+            }
             model.forward_tokens(&chat[pos..end], false, end == n, &mut stats)?;
             let f = &mut fifths[pos * 5 / n];
             f.0 += end - pos;
@@ -215,6 +218,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         let speeds: Vec<String> = fifths.iter().map(|f| format!("{:.0}", f.0 as f64 / f.1.max(1e-9))).collect();
         say(format!("read {ic} {n} {:.2} {} | {}", fifths.iter().map(|f| f.1).sum::<f64>(), a.read, speeds.join(" ")));
+        if let Some(line) = model.attn.summary() {
+            say(format!("work read {ic} {line}"));
+        }
         if a.alone {
             say(format!("attn {n} {:.2} {:.2}", attention_alone(&model, n, 1)?, attention_alone(&model, n, batch.min(n))?));
         }
@@ -226,6 +232,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let own = answer(&mut model, n, chat[n], a.n_gen, None)?;
                 if iw == 0 && round == 1 {
                     first = own.tokens.clone();
+                }
+                if let (1, Some(line)) = (round, model.attn.summary()) {
+                    say(format!("work {way} {ic} {line}"));
                 }
                 let same = if own.tokens == first {
                     first.len()

@@ -1,3 +1,4 @@
+// Changed in the fork rhodium-org/ferrous-llm: hooks for src/attn (the field `attn`), graphs can be dropped, FERROUS_ANY_CTX.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
@@ -286,6 +287,7 @@ pub struct LlmModel {
     pub moe_shadow_prefetch_en: bool,
     pub kv: KvCache,
     pub scratch: ScratchBuffers,
+    pub attn: crate::attn::Attention,
 
     // 3-Tier MoE Engine (active for MoE architectures)
     pub vram_exp_cache: Option<VramExpertCache>,
@@ -646,6 +648,8 @@ impl LlmModel {
         }
         let vocab_size = tok_emb_info.dims[1] as usize;
         let model_ctx = gguf.get_u32(&format!("{pfx}.context_length")).unwrap_or(4096) as usize;
+        // for timing at lengths that the model was not trained for; what it answers there means nothing
+        let model_ctx = if std::env::var_os("FERROUS_ANY_CTX").is_some() { usize::MAX } else { model_ctx };
         let max_seq_len = opts.max_ctx.min(model_ctx).max(256);
         let rms_eps = gguf
             .get_f32(&format!("{pfx}.attention.layer_norm_rms_epsilon"))
@@ -1638,6 +1642,7 @@ impl LlmModel {
             moe_shadow_prefetch_en,
             kv,
             scratch,
+            attn: Default::default(),
             vram_exp_cache,
             ram_exp_cache,
             nvme_reader,
@@ -2073,6 +2078,7 @@ impl LlmModel {
         self.finish_pending_prefetch(&[], None, false)?;
         self.flush_pending_demote()?;
         self.kv.pos = 0;
+        self.attn.forget();
         for sb in self.kv.conv_states.iter().flatten() {
             self.cuda.memset_zero_async(sb.ptr, sb.bytes, self.cuda.compute_stream)?;
         }
@@ -2081,6 +2087,7 @@ impl LlmModel {
 
     pub fn rollback_kv(&mut self, new_pos: usize) {
         self.kv.pos = new_pos.min(self.kv.max_seq);
+        self.attn.forget();
     }
 
     /// Snapshot LFM2 shortconv states (only needed if using speculative decode on LFM2)
@@ -2229,26 +2236,30 @@ impl LlmModel {
         let scale = self.cfg.attn_scale;
         // Wave 7A: Fused GQA Attention + Direct Q8_1 Quantize (eliminates quantize_q8_1 launch & attn_out round-trip!)
         let fuse_q8 = ao.ty.uses_q8_1_gpu() && (head_dim & 31) == 0;
-        self.kernels.gqa_attention_f16_softcap(
-            &self.cuda,
-            self.scratch.q.ptr,
-            kc.ptr,
-            vc.ptr,
-            g.attn_sinks.as_ref().map_or(0, |s| s.ptr),
-            0,
-            if fuse_q8 { 0 } else { self.scratch.attn_out.ptr },
-            if fuse_q8 { self.scratch.x_q8.ptr } else { 0 },
-            self.cfg.n_heads as i32,
-            layer_kv_heads as i32,
-            head_dim as i32,
-            start_pos as i32,
-            d_pos_ptr,
-            win,
-            scale,
-            self.cfg.attn_logit_softcap,
-            b_i32,
-            stream,
-        )?;
+        let (out, out_q8) = if fuse_q8 { (0, self.scratch.x_q8.ptr) } else { (self.scratch.attn_out.ptr, 0) };
+        let job = crate::attn::job(l, self.scratch.q.ptr, kc.ptr, vc.ptr, out, out_q8, start_pos, d_pos_ptr, b_cnt, scale);
+        if !self.attn.launch(&self.cuda, job)? {
+            self.kernels.gqa_attention_f16_softcap(
+                &self.cuda,
+                self.scratch.q.ptr,
+                kc.ptr,
+                vc.ptr,
+                g.attn_sinks.as_ref().map_or(0, |s| s.ptr),
+                0,
+                out,
+                out_q8,
+                self.cfg.n_heads as i32,
+                layer_kv_heads as i32,
+                head_dim as i32,
+                start_pos as i32,
+                d_pos_ptr,
+                win,
+                scale,
+                self.cfg.attn_logit_softcap,
+                b_i32,
+                stream,
+            )?;
+        }
 
         if ao.ty.uses_q8_1_gpu() && !fuse_q8 {
             self.kernels.quantize_q8_1(&self.cuda, self.scratch.attn_out.ptr, self.scratch.x_q8.ptr, ao.cols as i32, b_i32, stream)?;
@@ -2499,6 +2510,7 @@ impl LlmModel {
         let kv_dim_global = self.cfg.n_kv_heads * self.cfg.head_dim;
         let eps = self.cfg.rms_eps;
         let b_i32 = b_cnt as i32;
+        self.attn.begin(&self.cuda, &self.cpu_pool, start_pos, b_cnt, is_decode)?;
 
         // === FAST PATH: FULL-MODEL CUDA GRAPH REPLAY FOR VRAM-RESIDENT DECODE (B=1) ===
         if is_decode && b_cnt == 1 && self.can_graph_full {
@@ -2576,6 +2588,7 @@ impl LlmModel {
                 self.decode_graph_logits.unwrap()
             };
             self.cuda.graph_launch(exec, stream)?;
+            self.attn.end(&self.cuda)?;
             self.cuda.sync_stream(stream)?;
 
             self.kv.pos = start_pos + 1;
@@ -2799,6 +2812,7 @@ impl LlmModel {
                     pre_submitted_first = true;
                 }
 
+                self.attn.end(&self.cuda)?;
                 self.cuda.sync_stream(stream)?;
                 if is_decode {
                     stats.t_gpu_trunk_s += dur_s(t_gpu.elapsed());
@@ -2989,6 +3003,8 @@ impl LlmModel {
                 return Err(format!("Unexpected CpuTiered layer {l} in MoE/full-GPU path"));
             }
         }
+
+        self.attn.end(&self.cuda)?;
 
         // 3. Final RMSNorm + LM Head (CUDA-Graphed + zero-copy mapped delta add + zero-trap spin wait!)
         let t_head = Instant::now();
@@ -4770,13 +4786,10 @@ impl LlmModel {
     }
 }
 
-impl Drop for LlmModel {
-    fn drop(&mut self) {
-        // Ensure all overlapped Windows NVMe DMA, persistent DenseIoWorker, and CUDA ops finish BEFORE freeing buffers!
-        let _ = self.finish_pending_prefetch(&[], None, false);
-        let _ = self.flush_pending_demote();
-        let _ = self.dense_io_worker.take();
-        let _ = self.cuda.sync_stream(self.cuda.compute_stream);
+impl LlmModel {
+    /// Forgets the recorded graphs. They are recorded again when they are needed.
+    pub(crate) fn drop_graphs(&mut self) -> Result<(), String> {
+        self.cuda.sync_stream(self.cuda.compute_stream)?;
         if let Some(g) = self.decode_graph_greedy.take() {
             self.cuda.graph_exec_destroy(g);
         }
@@ -4801,6 +4814,18 @@ impl Drop for LlmModel {
         for (_, g) in self.dense_head_graphs.drain() {
             self.cuda.graph_exec_destroy(g);
         }
+        Ok(())
+    }
+}
+
+impl Drop for LlmModel {
+    fn drop(&mut self) {
+        // Ensure all overlapped Windows NVMe DMA, persistent DenseIoWorker, and CUDA ops finish BEFORE freeing buffers!
+        let _ = self.finish_pending_prefetch(&[], None, false);
+        let _ = self.flush_pending_demote();
+        let _ = self.dense_io_worker.take();
+        let _ = self.drop_graphs();
+        self.attn.free(&self.cuda);
         self.scratch.h_x.free_with(&self.cuda);
         self.scratch.h_moe_delta.free_with(&self.cuda);
         self.scratch.h_moe_delta_flag.free_with(&self.cuda);
