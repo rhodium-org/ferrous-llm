@@ -1,5 +1,6 @@
 // Changed in the fork rhodium-org/ferrous-llm: the command longchat.
 #![allow(dead_code)]
+mod attn;
 mod cuda;
 mod deepseek;
 mod dflash2;

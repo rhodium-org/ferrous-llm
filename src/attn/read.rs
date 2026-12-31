@@ -1,0 +1,98 @@
+//! Which part of the past the tokens of a long prompt see: the first tokens, the newest ones, and random blocks from in between, the same number
+//! for every doubling of the distance, counted one over their probability. The same rules, constants and random draws as `src/llama-attn-read.cpp`
+//! of the fork rhodium-org/llama.cpp. That is a fixed amount for each token, however long the text.
+
+use super::blocks::{Pick, W, draw};
+
+const FIRST: usize = 256;
+const NEWEST: usize = 1024;
+
+/// A block of `W` tokens to read, and what to add to its scores.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Entry {
+    pub block: u32,
+    pub log_weight: f32,
+}
+
+/// Is a batch of `n_tokens` tokens, the last of `n_cells`, read with a part of the past? There is nothing to gain below twice the length of a list.
+pub fn applies(far: usize, n_cells: usize, n_tokens: usize, wants_output: bool) -> bool {
+    let list = (FIRST + far + NEWEST + W + n_tokens).next_multiple_of(256);
+    !wants_output && n_tokens > 1 && n_cells >= 2 * list
+}
+
+/// The blocks that such a batch reads, in order. The tokens of the batch are the last of them.
+// tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0013
+pub fn choose(far: usize, n_cells: usize, n_tokens: usize, seed: u32, out: &mut Vec<Entry>) {
+    out.clear();
+    let sure = |b: usize| Entry { block: b as u32, log_weight: 0.0 };
+    let n_far = (n_cells - n_tokens - NEWEST - FIRST) / W; // blocks in between
+    out.extend((0..FIRST / W).map(sure));
+    if far > 0 {
+        // distance of a block to the newest tokens in units of NEWEST: below 1, 1 to 2, 2 to 4, ... each of these gets the same chance
+        let doubling = |b: usize| usize::BITS - ((n_far - 1 - b) * W / NEWEST).leading_zeros();
+        let mut count = [0u32; 64];
+        for b in 0..n_far {
+            count[doubling(b) as usize] += 1;
+        }
+        // draw always takes the first block, so there is one more that means nothing
+        let u: Vec<f32> = std::iter::once(0.0).chain((0..n_far).map(|b| 1.0 / count[doubling(b) as usize] as f32)).collect();
+        let mut picks: Vec<Pick> = Vec::new();
+        draw(&u, (far / W) as f64, seed, &mut picks);
+        out.extend(picks[1..].iter().take(far / W).map(|p| Entry { block: (FIRST / W - 1) as u32 + p.block, log_weight: p.weight.ln() }));
+    }
+    out.extend((FIRST / W + n_far..n_cells.div_ceil(W)).map(sure));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // tl: verifies ferrous-fork/REQ-0013
+    #[test]
+    fn far_blocks_are_chosen_as_in_the_llama_cpp_fork() {
+        let mut list = Vec::new();
+        for line in include_str!("../../testdata/choices.txt").lines().filter(|l| l.starts_with("read")) {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            let [n, t, far] = [w[1], w[2], w[3]].map(|x| x.parse::<usize>().unwrap());
+            let (count, hash, sum) = (w[6].parse::<usize>().unwrap(), w[7], w.get(8).map_or(0.0, |x| x.parse::<f64>().unwrap()));
+            assert_eq!(applies(far, n, t, false), count > 0, "{line}");
+            assert!(!applies(far, n, t, true) && !applies(far, n, 1, false));
+            if count == 0 {
+                continue;
+            }
+            choose(far, n, t, w[4].parse().unwrap(), &mut list);
+            let (mut h, mut cells, mut lw) = (0xcbf29ce484222325u64, 0, 0.0);
+            for e in &list {
+                for c in (e.block as usize * W..(e.block as usize + 1) * W).filter(|&c| c < n) {
+                    h = (c as i32).to_le_bytes().iter().fold(h, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+                    cells += 1;
+                    lw += e.log_weight as f64;
+                }
+            }
+            assert_eq!((cells, format!("{h:016x}").as_str()), (count, hash), "{line}");
+            assert!((lw - sum).abs() <= 1e-5 * sum.max(1.0), "{line}: {lw}");
+        }
+    }
+
+    // tl: verifies ferrous-fork/REQ-0012
+    #[test]
+    fn a_long_text_is_read_with_the_same_amount_as_a_short_one() {
+        let mut list = Vec::new();
+        for n in [6000, 30000, 120000] {
+            assert!(applies(1024, n, 16, false));
+            let (mut near, mut far) = (0, 0);
+            for seed in 0..500 {
+                choose(1024, n, 16, seed, &mut list);
+                assert!(list.len() * W <= FIRST + 1024 + NEWEST + 3 * W);
+                assert!(list.windows(2).all(|w| w[0].block < w[1].block) && list.last().unwrap().block as usize == (n - 1) / W);
+                let drawn = |from: usize, to: usize| list.iter().filter(|e| (from..to).contains(&(e.block as usize * W))).count();
+                near += drawn(n - 2 * NEWEST, n - NEWEST - 2 * W);
+                far += drawn(n / 3, n / 3 + NEWEST - 2 * W);
+            }
+            // not the very start: the last doubling is cut off there, so its few blocks get more of the draws
+            assert!(near >= far, "the picks get thinner further back: {near} just before the newest, {far} a third into the text");
+        }
+        assert!(!applies(1024, 5000, 16, false));
+    }
+}
