@@ -2,19 +2,16 @@ uid: REQ-0007
 type: requirement
 status: proposed
 title: Always read the start, the newest and what mattered lately
-text: 'The first block, the newest 32 tokens, every block that recently held 5% of
-  a head''s attention and the block after it are read for certain, even beyond the
-  share. What a block held is what it would hold if it had been read for certain:
-  its own weight is taken out of its attention and out of the sum, the other blocks
-  stay in the sum with theirs.'
-rationale: 'The same as llama-fork REQ-0008 but for the last sentence. There the
-  weight is taken out of the attention but not out of the sum, so no block is remembered
-  with more than one over its weight: one that was drawn with a weight of 30 and
-  holds nearly all of a head''s attention is remembered with 3%, is not read for
-  certain and may be lost again. Found in a review of this code; at 3000 tokens and
-  a share of 0.25 the next token read such a block again in 43% of simulated cases
-  instead of always. Counting all blocks once in the sum was tried and dropped: where
-  attention is spread out it makes everything that was read look important.'
+text: The first block, the newest 32 tokens, every block that recently held 5% of
+  a head's attention and the block after it are read for certain, even beyond the
+  share.
+rationale: 'The same as llama-fork REQ-0008. A review found that a block drawn with
+  a weight of 30 is remembered with 3% at most, however much attention it held, because
+  its weight stays in the sum. In simulations such a block is then sometimes lost
+  again. Taking the weight out of the sum as well was tried on 26 real chats: the
+  next word was the one of the original in 95.8 instead of 96.0% of 2921 places with
+  a quarter read, and in 92.3 instead of 92.7% with an eighth. So the rule stays
+  that of the llama.cpp fork.'
 normative: true
 links:
 - target: INT-0001
@@ -29,5 +26,5 @@ links:
 attrs:
   priority: must
   origin: ai
-reviewed: sha256:54ddf5c039bf1214ae2364b7d37ceabb7691332b9135e3f9433265e8c5c73899
+reviewed: sha256:d1fad6e2d5069992e7252305a7dfd8442f36a3209865f91c7d79cc9a3664ffc1
 key: 5c0e4f0a-a4c9-48ea-8a39-980a360a299c

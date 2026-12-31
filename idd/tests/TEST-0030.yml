@@ -1,6 +1,6 @@
 uid: TEST-0030
 type: test
-status: proposed
+status: deleted
 title: A rare block that matters is read again
 text: 'a_rare_block_that_matters_is_read_again: the share of a block is found again
   whatever weight it was drawn with, and when a head turns to a block that nobody
@@ -14,4 +14,10 @@ links:
 attrs:
   method: automated
   origin: ai
+deleted:
+  date: '2026-12-31'
+  reason: The rule it tested gave no better replies and was taken back, see REQ-0007
+  fingerprint: sha256:b87da0448832349ec00364e2c6a0c374113b09070eb792071607aa94bf93deb5
+  from: proposed
+  outright: true
 key: 0c5b9e83-e95f-4963-a6b7-40d441c8586c

@@ -10,7 +10,7 @@ links:
   stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
 - target: REQ-0007
   type: verifies
-  stamp: sha256:54ddf5c039bf1214ae2364b7d37ceabb7691332b9135e3f9433265e8c5c73899
+  stamp: sha256:d1fad6e2d5069992e7252305a7dfd8442f36a3209865f91c7d79cc9a3664ffc1
 attrs:
   method: automated
   origin: ai

@@ -92,19 +92,14 @@ struct List {
     tmp: Vec<f32>,
 }
 
-/// The share of a head's attention that a block held, from its share `s` of a sum in which it counted `weight` times: there it is as if it was read
-/// for certain. The other blocks stay in the sum with their weights, which is what makes them stand for those that were not read.
-fn held(s: f32, weight: f32) -> f32 {
-    s / (s + weight * (1.0 - s))
-}
-
 impl List {
-    /// Remembers how much attention the blocks held that were read.
+    /// Remembers how much attention the blocks held that were read. A weight was counted in: it is taken out of the block's own attention, but not out of
+    /// the sum that this is a share of, as in the llama.cpp fork. Taking it out of both gave no better replies.
     // tl: implements ferrous-fork/REQ-0007
     fn learn(&mut self, shares: &[f32]) {
         for (p, &s) in self.picks.iter().zip(shares) {
             let h = &mut self.held[p.block as usize];
-            *h = held(s, p.weight).max(KEEP * *h);
+            *h = (s / p.weight).max(KEEP * *h);
         }
     }
 }

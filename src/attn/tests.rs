@@ -2,10 +2,9 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::blocks::{self, Pick, W, draw, n_old};
+use super::blocks::{Pick, W, draw};
 use super::card::{Card, Job, Lists, Shape};
 use super::read::Entry;
-use super::{List, held};
 use crate::cuda::{CudaContext, GpuBuf};
 use crate::gpu_ops::GpuKernels;
 use crate::quant::{f16_to_f32, f32_slice_to_f16_fast};
@@ -249,42 +248,6 @@ fn chosen_blocks_match_double_precision_and_are_reported() {
                 assert!(want != f64::INFINITY || out == all);
             }
         }
-    }
-}
-
-// tl: verifies ferrous-fork/REQ-0007
-#[test]
-fn a_rare_block_that_matters_is_read_again() {
-    // the share that a block had is found again, whatever the weight it was drawn with, when the others are what they should be
-    for w in [1.0f64, 3.0, 30.0, 300.0] {
-        for s in [0.0001, 0.02, 0.3, 0.9] {
-            let counted = w * s / (1.0 - s + w * s);
-            assert!((held(counted as f32, w as f32) as f64 - s).abs() < 1e-3 * s, "{s} with a weight of {w}");
-        }
-    }
-    // a head turns to a block that nobody looked at: once it was drawn, the next token reads it for certain
-    for (cells, share) in [(3000usize, 0.25), (3000, 0.125), (9000, 0.125)] {
-        // so many blocks are certain that little is left for chance, and what is drawn counts often
-        let (n_old, target) = (n_old(cells), 33);
-        let sure: Vec<usize> = (3..n_old).step_by(n_old / 11).filter(|b| !(31..34).contains(b)).collect();
-        let (mut found, mut lost, mut forgotten, mut weight) = (0, 0, 0, 0.0f32);
-        for seed in 0..3000 {
-            let mut l = List { held: vec![0.0; n_old + 8], ..Default::default() };
-            sure.iter().for_each(|&b| l.held[b] = 0.15);
-            blocks::choose(share, &l.held[..n_old], cells, seed, &mut l.tmp, &mut l.picks);
-            let Some(p) = l.picks.iter().find(|p| p.block == target) else { continue };
-            weight = p.weight;
-            let now = |b: u32| if b == target { 0.9 } else if sure.contains(&(b as usize)) { 0.009 } else { 0.0001 };
-            let sum: f32 = l.picks.iter().map(|p| p.weight * now(p.block)).sum();
-            let shares: Vec<f32> = l.picks.iter().map(|p| p.weight * now(p.block) / sum).collect();
-            // with its weight left in the sum it would not be certain
-            forgotten += (shares[l.picks.iter().position(|p| p.block == target).unwrap()] / weight < 0.05) as usize;
-            l.learn(&shares);
-            blocks::choose(share, &l.held[..n_old], cells, seed + 9999, &mut l.tmp, &mut l.picks);
-            found += 1;
-            lost += !l.picks.contains(&Pick { block: target, weight: 1.0 }) as usize;
-        }
-        assert!(found > 20 && forgotten > found / 2 && lost == 0, "{cells} tokens, {share}: found {found} times, last with a weight of {weight}, lost {lost} times, {forgotten} times by the old rule");
     }
 }
 
