@@ -46,7 +46,10 @@ template <> struct copy_row<4> {
 };
 
 // Sums over the lanes of a warp for N heads at once: at every stage two lanes exchange half of what they hold, and each keeps half of the heads.
-// At the end lane h holds the sum of head h, for h < N. For 8 heads that takes 9 exchanges instead of 40.
+// At the end lane h holds the sum of head h, for h < N. For 8 heads that takes 9 exchanges instead of 40. For the first stage the heads are laid out
+// so that an odd lane has the two of a pair swapped (`paired`): every lane keeps the first and gives the second away.
+__device__ __forceinline__ int paired(int g, int lane, int n) { return (lane & 1) && (g ^ 1) < n ? g ^ 1 : g; }
+
 template <int N, int BIT> struct sum_heads {
     static __device__ __forceinline__ float run(float* d, int lane) {
         const bool upper = (lane & BIT) != 0;
@@ -62,9 +65,44 @@ template <int N, int BIT> struct sum_heads {
         return sum_heads<(N + 1) / 2, BIT * 2>::run(d, lane);
     }
 };
+template <int N> struct sum_heads<N, 1> {
+    static __device__ __forceinline__ float run(float* d, int lane) {
+        #pragma unroll
+        for (int i = 0; i < N / 2; ++i) d[i] = d[2 * i] + __shfl_xor_sync(0xffffffffu, d[2 * i + 1], 1);
+        if (N & 1) d[N / 2] = d[N - 1] + __shfl_xor_sync(0xffffffffu, d[N - 1], 1);
+        return sum_heads<(N + 1) / 2, 2>::run(d, lane);
+    }
+};
 template <int N> struct sum_heads<N, 32> {
     static __device__ __forceinline__ float run(float* d, int) { return d[0]; }
 };
+
+// The largest value or the sum of all lanes, in every lane, for G numbers at once
+template <int G, bool LARGEST>
+__device__ __forceinline__ void of_all_lanes(float* x) {
+    #pragma unroll
+    for (int bit = 1; bit < 32; bit <<= 1) {
+        #pragma unroll
+        for (int g = 0; g < G; ++g) {
+            const float y = __shfl_xor_sync(0xffffffffu, x[g], bit);
+            x[g] = LARGEST ? fmaxf(x[g], y) : x[g] + y;
+        }
+    }
+}
+
+// The weights of a row lie side by side, 4 or 8 of them
+template <int G>
+__device__ __forceinline__ void get_row(const float* at, float* x) {
+    float y[8];
+    const float4 a = *(const float4*)at;
+    y[0] = a.x; y[1] = a.y; y[2] = a.z; y[3] = a.w;
+    if (G > 4) {
+        const float4 b = *(const float4*)(at + 4);
+        y[4] = b.x; y[5] = b.y; y[6] = b.z; y[7] = b.w;
+    }
+    #pragma unroll
+    for (int g = 0; g < G; ++g) x[g] = y[g];
+}
 
 // TEXT: the tokens of a prompt, otherwise one new token
 template <int G, int R, bool TEXT>
@@ -114,7 +152,7 @@ __device__ __forceinline__ void attn_shared_part(
     for (int g = 0; g < G; ++g) {
         #pragma unroll
         for (int r = 0; r < R; ++r) {
-            q[g][r] = q_ptr[g * HD + r];
+            q[g][r] = q_ptr[paired(g, lane, G) * HD + r];
             o[g][r] = 0.0f;
         }
         m[g] = LOWEST;
@@ -180,22 +218,27 @@ __device__ __forceinline__ void attn_shared_part(
         __syncwarp();
 
         // 2. their weights, now every lane has a row
+        float score[G], top[G], sum[G];
+        get_row<G>(s[lane], score);
+        #pragma unroll
+        for (int g = 0; g < G; ++g) top[g] = score[g] = (lane < rows) ? score[g] * scale + log_weight : LOWEST;
+        of_all_lanes<G, true>(top);
         #pragma unroll
         for (int g = 0; g < G; ++g) {
-            const float score = (lane < rows) ? s[lane][g] * scale + log_weight : LOWEST;
-            const float top = __shfl_sync(0xffffffffu, warp_reduce_max(score), 0);
-            if (top > m[g]) {
-                const float a = expf(m[g] - top);
-                l[g] *= a;
-                #pragma unroll
-                for (int r = 0; r < R; ++r) o[g][r] *= a;
-                m[g] = top;
-            }
-            const float w = (lane < rows) ? expf(score - m[g]) : 0.0f;
-            const float sum = __shfl_sync(0xffffffffu, warp_reduce_sum(w), 0);
-            l[g] += sum;
-            if (mass != nullptr && lane == 0) mass[(size_t)(from + i) * G + g] = make_float2(m[g], sum);
-            s[lane][g] = w;
+            top[g] = fmaxf(top[g], m[g]);
+            const float a = expf(m[g] - top[g]); // 1 unless there is a new largest score
+            m[g] = top[g];
+            l[g] *= a;
+            #pragma unroll
+            for (int r = 0; r < R; ++r) o[g][r] *= a;
+            sum[g] = (lane < rows) ? expf(score[g] - m[g]) : 0.0f;
+            s[lane][g] = sum[g];
+        }
+        of_all_lanes<G, false>(sum);
+        #pragma unroll
+        for (int g = 0; g < G; ++g) {
+            l[g] += sum[g];
+            if (!TEXT && mass != nullptr && lane == 0) mass[(size_t)(from + i) * G + g] = make_float2(m[g], sum[g]);
         }
         __syncwarp();
 
@@ -210,13 +253,8 @@ __device__ __forceinline__ void attn_shared_part(
             }
             #pragma unroll
             for (int u = 0; u < AHEAD; ++u) {
-                float w[8];
-                const float4 a = *(const float4*)&s[t + u][0];
-                w[0] = a.x; w[1] = a.y; w[2] = a.z; w[3] = a.w;
-                if (G > 4) {
-                    const float4 b = *(const float4*)&s[t + u][4];
-                    w[4] = b.x; w[5] = b.y; w[6] = b.z; w[7] = b.w;
-                }
+                float w[G];
+                get_row<G>(s[t + u], w);
                 #pragma unroll
                 for (int g = 0; g < G; ++g) {
                     #pragma unroll

@@ -1,6 +1,6 @@
 //! `ferrous-llm attnbench [TOKENS...]`: the attention of all layers and nothing else, on made-up keys and values, the original beside ours. Sizes of
-//! Qwen2.5-1.5B unless LAYERS, HEADS, KV or DIM say otherwise. Prints for every length and way the median and the tenth percentile in ms: on a card
-//! that others use too, the second is closer to the truth.
+//! Qwen2.5-1.5B unless LAYERS, HEADS, KV or DIM say otherwise. Prints for every length and way the median, the tenth percentile and the smallest time
+//! in ms: on a card that others use too, the last ones are closer to the truth.
 // tl: implements ferrous-fork/REQ-0019
 
 use std::time::Instant;
@@ -122,7 +122,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     (_, Some(x)) if batch == 1 => format!("blocks {:.1}%", 100.0 * x),
                     _ => "far 1024".to_string(),
                 };
-                println!("{n:6} tokens before, {batch:2} at once  {name:12}  {:8.3} {:8.3}", ms[ms.len() / 2], ms[ms.len() / 10]);
+                println!("{n:6} tokens before, {batch:2} at once  {name:12}  {:8.3} {:8.3} {:8.3}", ms[ms.len() / 2], ms[ms.len() / 10], ms[0]);
             }
         }
     }
