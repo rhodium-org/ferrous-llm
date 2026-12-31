@@ -1,4 +1,4 @@
-// Changed in the fork rhodium-org/ferrous-llm: the model is told which batch of a prompt is not the last one.
+// Changed in the fork rhodium-org/ferrous-llm: the model is told how much of a prompt follows after each batch.
 use std::time::Instant;
 
 use crate::model::LlmModel;
@@ -112,9 +112,7 @@ pub fn generate_incremental(
         let end = (idx + max_b).min(prompt_tokens.len());
         let chunk = &prompt_tokens[idx..end];
         let is_last_chunk = end == prompt_tokens.len();
-        if !is_last_chunk {
-            target.attn.more_follows();
-        }
+        target.attn.follows(prompt_tokens.len() - end);
         let (gpu_arg, _) = target.forward_tokens(chunk, false, greedy_fast && is_last_chunk, &mut stats)?;
         if is_last_chunk {
             first_tok = if let Some(t) = gpu_arg {

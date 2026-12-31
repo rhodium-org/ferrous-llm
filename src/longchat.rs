@@ -206,9 +206,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 end = end.min(s);
             }
             let t = Instant::now();
-            if end < n {
-                model.attn.more_follows();
-            }
+            model.attn.follows(n - end);
             model.forward_tokens(&chat[pos..end], false, end == n, &mut stats)?;
             let f = &mut fifths[pos * 5 / n];
             f.0 += end - pos;

@@ -5,9 +5,11 @@ title: Read long prompts at a cost per token that does not grow
 text: '--read-far N: while a long prompt is read, every token sees the first 256
   tokens, the newest 1024, and N from in between, in random blocks of 32, the same
   number from every doubling of the distance, counted one over their probability
-  and drawn anew for every layer. The batch that asks for output sees everything.'
+  and drawn anew for every layer. The last 256 tokens of the prompt see everything.'
 rationale: Asked for by the owner, who also proposed the butterfly. The same as llama-fork
-  REQ-0023.
+  REQ-0023, where the batch that asks for output sees everything. That batch has
+  up to 512 tokens there and holds the question; here a batch has 16, so the end
+  is given as a number of tokens.
 normative: true
 links:
 - target: INT-0001

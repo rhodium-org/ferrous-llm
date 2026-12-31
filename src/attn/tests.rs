@@ -463,9 +463,7 @@ mod model {
         m.reset_cache().unwrap();
         let (mut stats, batch) = (RunStats::default(), m.scratch.max_batch);
         for (i, c) in tokens.chunks(batch).enumerate() {
-            if (i + 1) * batch < tokens.len() {
-                m.attn.more_follows();
-            }
+            m.attn.follows(tokens.len().saturating_sub((i + 1) * batch));
             m.forward_tokens(c, false, false, &mut stats).unwrap();
         }
         m.logits_row(0).to_vec()
@@ -543,7 +541,7 @@ mod model {
         assert!(read(m, &long[..3000]) == short_all && m.attn.stats.batches_far == 0);
         let far = read(m, &long);
         let s = &m.attn.stats;
-        assert!(s.batches_far > 80 && (s.far_read as f64) < 0.45 * s.far_all as f64, "assert: {} of {} batches read {:.2} of the past", s.batches_far, s.batches, s.far_read as f64 / s.far_all as f64);
+        assert!(s.batches_far > 80 && s.batches_far <= (7000 - 5120 - 256) / 16 + 1 && (s.far_read as f64) < 0.45 * s.far_all as f64, "assert: {} of {} batches read {:.2} of the past", s.batches_far, s.batches, s.far_read as f64 / s.far_all as f64);
         assert!(far != all && read(m, &long) == far);
     }
 

@@ -6,6 +6,9 @@ use super::blocks::{Pick, W, draw};
 
 const FIRST: usize = 256;
 const NEWEST: usize = 1024;
+/// So many tokens at the end of a prompt see everything, because the question is usually there. In the llama.cpp fork that is the last batch, which has
+/// up to 512 tokens; the batches of this engine have 16.
+const LAST: usize = 256;
 
 /// A block of `W` tokens to read, and what to add to its scores.
 #[repr(C)]
@@ -15,10 +18,12 @@ pub struct Entry {
     pub log_weight: f32,
 }
 
-/// Is a batch of `n_tokens` tokens, the last of `n_cells`, read with a part of the past? There is nothing to gain below twice the length of a list.
-pub fn applies(far: usize, n_cells: usize, n_tokens: usize, wants_output: bool) -> bool {
+/// Is a batch of `n_tokens` tokens, the last of `n_cells`, read with a part of the past, when `follows` tokens of the prompt come after it? There is
+/// nothing to gain below twice the length of a list.
+// tl: implements ferrous-fork/REQ-0012
+pub fn applies(far: usize, n_cells: usize, n_tokens: usize, follows: usize) -> bool {
     let list = (FIRST + far + NEWEST + W + n_tokens).next_multiple_of(256);
-    !wants_output && n_tokens > 1 && n_cells >= 2 * list
+    follows >= LAST && n_tokens > 1 && n_cells >= 2 * list
 }
 
 /// The blocks that such a batch reads, in order. The tokens of the batch are the last of them.
@@ -56,8 +61,8 @@ mod tests {
             let w: Vec<&str> = line.split_whitespace().collect();
             let [n, t, far] = [w[1], w[2], w[3]].map(|x| x.parse::<usize>().unwrap());
             let (count, hash, sum) = (w[6].parse::<usize>().unwrap(), w[7], w.get(8).map_or(0.0, |x| x.parse::<f64>().unwrap()));
-            assert_eq!(applies(far, n, t, false), count > 0, "{line}");
-            assert!(!applies(far, n, t, true) && !applies(far, n, 1, false));
+            assert_eq!(applies(far, n, t, 1000), count > 0, "{line}");
+            assert!(!applies(far, n, t, 0) && !applies(far, n, t, LAST - 1) && !applies(far, n, 1, 1000));
             if count == 0 {
                 continue;
             }
@@ -80,7 +85,7 @@ mod tests {
     fn a_long_text_is_read_with_the_same_amount_as_a_short_one() {
         let mut list = Vec::new();
         for n in [6000, 30000, 120000] {
-            assert!(applies(1024, n, 16, false));
+            assert!(applies(1024, n, 16, 1000));
             let (mut near, mut far) = (0, 0);
             for seed in 0..500 {
                 choose(1024, n, 16, seed, &mut list);
@@ -93,6 +98,6 @@ mod tests {
             // not the very start: the last doubling is cut off there, so its few blocks get more of the draws
             assert!(near >= far, "the picks get thinner further back: {near} just before the newest, {far} a third into the text");
         }
-        assert!(!applies(1024, 5000, 16, false));
+        assert!(!applies(1024, 5000, 16, 1000));
     }
 }

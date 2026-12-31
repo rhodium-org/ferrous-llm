@@ -135,7 +135,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let (mut n_lists, mut entries, mut lists) = (0, Vec::new(), Lists::All);
                 if let Some(share) = share {
                     let (per_layer, blocks) = (if batch == 1 { s.n_kv } else { 1 }, n.div_ceil(W));
-                    if batch > 1 && !read::applies(1024, n, batch, false) {
+                    if batch > 1 && !read::applies(1024, n, batch, n) {
                         continue;
                     }
                     lists = if batch == 1 { Lists::PerHead } else { Lists::PerLayer };

@@ -120,8 +120,8 @@ pub struct Attention {
     n_kv: usize,
     /// how this pass through the layers reads; `None`: the original attention
     pass: Option<Lists>,
-    /// the next batch of a prompt is not the last one
-    more_follows: bool,
+    /// tokens of the prompt after the next batch
+    follows: usize,
     /// [layer][key head], for a new token
     lists: Vec<List>,
     /// [layer] for a batch of a prompt, only for layers on the processor
@@ -156,7 +156,7 @@ fn seed(pos: usize, list: usize) -> u32 {
 impl Attention {
     /// Before a pass: decides how it reads, and for lists of blocks chooses and sends them.
     pub fn begin(&mut self, ctx: &CudaContext, pool: &CpuPool, pos: usize, batch: usize, is_reply: bool) -> Result<(), String> {
-        let more_follows = std::mem::take(&mut self.more_follows);
+        let follows = std::mem::take(&mut self.follows);
         self.pass = None;
         if self.place.is_empty() {
             return Ok(());
@@ -173,7 +173,7 @@ impl Attention {
             self.stats.batches += 1;
             self.pass = match self.opts.read_far {
                 // the batches of speculative decoding ask for output
-                Some(far) if !is_reply && read::applies(far, pos + batch, batch, !more_follows) => self.choose_for_batch(ctx, far, pos, batch)?,
+                Some(far) if !is_reply && read::applies(far, pos + batch, batch, follows) => self.choose_for_batch(ctx, far, pos, batch)?,
                 _ => all,
             };
         }
@@ -312,9 +312,9 @@ impl Attention {
         self.report = 0;
     }
 
-    /// The next batch of the prompt does not ask for output, more of the prompt follows.
-    pub fn more_follows(&mut self) {
-        self.more_follows = true;
+    /// So many tokens of the prompt come after the next batch. Without this it counts as the last one.
+    pub fn follows(&mut self, tokens: usize) {
+        self.follows = tokens;
     }
 
     pub fn options(&self) -> &Options {
