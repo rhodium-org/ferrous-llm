@@ -1,0 +1,10 @@
+uid: ASM-0001
+type: assumption
+status: proposed
+title: Keys and values lie position by position, in half precision
+text: 'On the card and on the processor alike: position, key head, values of the
+  head, as FP16.'
+normative: true
+attrs:
+  origin: ai
+key: 63f12e1f-e59a-45ec-b701-23a0168c0908

@@ -1,0 +1,9 @@
+uid: RSK-0005
+type: risk
+status: proposed
+title: An improvement is silently not used
+text: A silent fallback to the normal attention looks like perfect quality.
+normative: true
+attrs:
+  origin: ai
+key: e4fa608d-bda1-4ca8-92a8-63626f7a4b3f

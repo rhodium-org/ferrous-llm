@@ -1,0 +1,20 @@
+uid: REQ-0002
+type: requirement
+status: proposed
+title: Mean it when something is called exact
+text: Shared reads and guided blocks with a share of 1 differ from a double precision
+  result by less than 0.0001, and by no more than twice what the original attention
+  does. On the processor shared reads give the same bits as reading head by head.
+rationale: The original kernel adds up the past in four strands, one after the other.
+  Keeping its bits would mean keeping its strands, and they are why it is slow for
+  a single token. The same as llama-fork REQ-0002, where only the processor could
+  promise the same bits.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+attrs:
+  priority: must
+  origin: ai
+key: 48923ded-f53b-4202-bbbb-688a36e9013e

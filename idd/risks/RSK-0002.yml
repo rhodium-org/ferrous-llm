@@ -1,0 +1,9 @@
+uid: RSK-0002
+type: risk
+status: proposed
+title: An approximation loses facts and nobody notices
+text: Text stays fluent when a name or a number from far back is missed.
+normative: true
+attrs:
+  origin: ai
+key: cf7b4cfb-8a85-4e0d-90bf-3ebc5e99dea2

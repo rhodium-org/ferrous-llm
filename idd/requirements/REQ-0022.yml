@@ -1,0 +1,15 @@
+uid: REQ-0022
+type: requirement
+status: proposed
+title: Build only what was read, from source
+text: Released programs of the original project are never run, and build scripts
+  are read before they run.
+normative: true
+links:
+- target: RSK-0007
+  type: mitigates
+  stamp: sha256:571e56067796988664d84780b3610575168bf9d1fe9634198b67eced5d8045cf
+attrs:
+  priority: must
+  origin: ai
+key: 7adc7c7d-25e1-4823-a819-2352bf316c9b

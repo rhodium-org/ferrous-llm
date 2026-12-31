@@ -1,0 +1,31 @@
+uid: REQ-0012
+type: requirement
+status: proposed
+title: Read long prompts at a cost per token that does not grow
+text: '--read-far N: while a long prompt is read, every token sees the first 256
+  tokens, the newest 1024, and N from in between, in random blocks of 32, the same
+  number from every doubling of the distance, counted one over their probability
+  and drawn anew for every layer. The batch that asks for output sees everything.'
+rationale: Asked for by the owner, who also proposed the butterfly. The same as llama-fork
+  REQ-0023.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+- target: ASM-0005
+  type: assumes
+  stamp: sha256:f33ce372cfc994dd8a55d97484be6f797f57c2cbf54c9373d0d1823a4f8abbe2
+- target: evidence:FND-0028
+  type: supported_by
+  stamp: sha256:3465abf0a5cf8b52852687e84ff2ac39ba60f64184519e6e87b7fe5921d5afc9
+- target: evidence:FND-0031
+  type: supported_by
+  stamp: sha256:c3a5dc8abc005b1b9e16d5e487b29632ab1cc69bb52b5498bc70684220955b11
+attrs:
+  priority: must
+  origin: hybrid
+key: 57f39108-febc-4249-86f4-1303744ce348

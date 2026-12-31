@@ -1,0 +1,14 @@
+uid: REQ-0020
+type: requirement
+status: proposed
+title: Run the engine's own tests
+text: They pass as they did before the change, on a card.
+normative: true
+links:
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:4db372fd1fa8158a1dbeae5720815de07a24b42bee6774e376b67dd79d654156
+attrs:
+  priority: must
+  origin: ai
+key: 53a5124e-1471-40d7-b325-b917ee42a52c

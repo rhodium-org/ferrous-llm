@@ -1,0 +1,30 @@
+uid: REQ-0004
+type: requirement
+status: proposed
+title: Read keys and values once for the heads that share them
+text: '--attn-shared: on the card every row of keys and values is read once for all
+  query heads that share it, and the work is split over the whole card, for a new
+  token and for the tokens of a prompt. For layers on the processor this is always
+  so.'
+rationale: Asked for by the owner. For a new token the original attention reads every
+  row once for each query head and uses as many groups of threads as there are query
+  heads, 12 on a card with 30 units. An option on the card and not the default, because
+  the rounding differs.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: ASM-0001
+  type: assumes
+  stamp: sha256:9c865ef205293b2c03f422eb3ceac06a913e57f26f0ae964acc54c0cfe08f73f
+- target: ASM-0003
+  type: assumes
+  stamp: sha256:863b8a025f364f76ab5a539d8cfe45f5acc9e8a682b731a62ff3b9cfce526b93
+- target: evidence:FND-0009
+  type: supported_by
+  stamp: sha256:0564ebdd1a3df4888d5bed0d40aba590513d12bec34cdfe62c69576d73fc53ce
+attrs:
+  priority: must
+  origin: hybrid
+key: 390b8514-a112-4ec4-ab82-a53257d8e676

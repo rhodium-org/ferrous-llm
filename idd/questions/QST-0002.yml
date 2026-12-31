@@ -1,0 +1,9 @@
+uid: QST-0002
+type: question
+status: proposed
+title: Should anything be offered to the original project?
+text: Shared reads are the candidate. Nothing is sent without the owner's decision.
+normative: false
+attrs:
+  origin: ai
+key: 32453cd3-a025-40ed-8fd4-a2ea285dc587

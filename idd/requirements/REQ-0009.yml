@@ -1,0 +1,20 @@
+uid: REQ-0009
+type: requirement
+status: proposed
+title: Start afresh when a conversation is not continued
+text: The first token after a prompt, a rollback, a reset or anything else that is
+  not the plain continuation is computed from everything, and nothing remembered
+  before survives.
+rationale: The same as llama-fork REQ-0010.
+normative: true
+links:
+- target: RSK-0003
+  type: mitigates
+  stamp: sha256:c75aed7c1da39b923b7bb0adb50d9c06fa79d3549a8e9c0ea1295995015d141a
+- target: ASM-0002
+  type: assumes
+  stamp: sha256:22e1daf4a9f405e1d0426dc9e1abc4624511c017cb8533087e204bda25a87d0e
+attrs:
+  priority: must
+  origin: ai
+key: 89d248d2-295c-42cb-a1c3-5cdcf84cd9ff

@@ -1,0 +1,15 @@
+uid: REQ-0010
+type: requirement
+status: proposed
+title: Give the same result for the same input
+text: Neither a second run over the same conversation nor the number of threads changes
+  a reply.
+normative: true
+links:
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+attrs:
+  priority: should
+  origin: ai
+key: 3fdde71f-7af3-454d-bc9b-86391241fb27

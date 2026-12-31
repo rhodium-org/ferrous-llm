@@ -1,0 +1,24 @@
+uid: REQ-0003
+type: requirement
+status: proposed
+title: Keep the normal attention where a method does not apply
+text: What a method does not cover takes the original path, with one line that says
+  so. It is not an error and not a wrong result.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: RSK-0001
+  type: mitigates
+  stamp: sha256:4db372fd1fa8158a1dbeae5720815de07a24b42bee6774e376b67dd79d654156
+- target: RSK-0005
+  type: mitigates
+  stamp: sha256:f31f7fe4218ff9966e62bf976660d1820345925217a3bf46f3f5a90e9c70a9ca
+- target: ASM-0001
+  type: assumes
+  stamp: sha256:9c865ef205293b2c03f422eb3ceac06a913e57f26f0ae964acc54c0cfe08f73f
+attrs:
+  priority: must
+  origin: ai
+key: d2de1a17-fbfa-4ec9-be04-1bf87b1cfa4b

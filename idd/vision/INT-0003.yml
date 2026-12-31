@@ -1,0 +1,10 @@
+uid: INT-0003
+type: intent
+status: proposed
+title: Let anyone check the claims
+text: Whoever reads that something is faster or as good can find the measurement,
+  repeat it and see what failed.
+normative: false
+attrs:
+  origin: ai
+key: 6230b46a-d9b3-4cd5-8a11-28d2319b0e21

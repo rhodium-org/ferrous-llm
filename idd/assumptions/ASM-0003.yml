@@ -1,0 +1,10 @@
+uid: ASM-0003
+type: assumption
+status: proposed
+title: A new token runs as a recorded CUDA graph
+text: Sizes and addresses are fixed when it is recorded. What changes from token
+  to token is read from memory at a fixed address, like the position.
+normative: true
+attrs:
+  origin: ai
+key: b4a112fc-e5a2-4c05-93b5-d10d4689a4b1

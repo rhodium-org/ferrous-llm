@@ -1,0 +1,18 @@
+uid: REQ-0005
+type: requirement
+status: proposed
+title: Let shared reads be compared with the original
+text: 'Both can be had in one program: without --attn-shared the card works as before,
+  and FERROUS_ATTN_SHARED=0 restores reading head by head on the processor.'
+normative: true
+links:
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+- target: RSK-0004
+  type: mitigates
+  stamp: sha256:909ce9fcb00b6c0006d088865b41a02493a09dc867a039814970baf9e8730fd3
+attrs:
+  priority: should
+  origin: ai
+key: 6bf6af47-d685-4a96-ad2c-244f2339444a

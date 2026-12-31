@@ -1,0 +1,9 @@
+uid: NG-0001
+type: non_goal
+status: proposed
+title: Specifying ferrous-llm itself
+text: This graph covers what the fork adds and what that relies on.
+normative: false
+attrs:
+  origin: ai
+key: 4beed1c0-a541-488d-b5fc-e55c51b2cc1e

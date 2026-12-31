@@ -1,0 +1,9 @@
+uid: ASM-0005
+type: assumption
+status: proposed
+title: Prompts are read in small batches, without a recorded graph
+text: 16 tokens at a time unless --max-batch says otherwise.
+normative: true
+attrs:
+  origin: ai
+key: 0aa543a6-cfbe-41dd-a3b6-2b3ba195d943

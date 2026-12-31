@@ -1,0 +1,10 @@
+uid: RSK-0006
+type: risk
+status: proposed
+title: Noise is mistaken for the effect of a method
+text: Rounding alone changes the wording of many replies of a small model, so a changed
+  reply is not yet a fault.
+normative: true
+attrs:
+  origin: ai
+key: f4ab7863-326e-4f4f-a6b2-d18285204722

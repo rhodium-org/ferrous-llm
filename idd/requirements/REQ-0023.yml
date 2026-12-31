@@ -1,0 +1,15 @@
+uid: REQ-0023
+type: requirement
+status: proposed
+title: Publish nothing private
+text: Texts, paths and names from the owner's computers stay out of commits, checked
+  before each push. Tests use made-up numbers or public texts.
+normative: true
+links:
+- target: CON-0002
+  type: derives_from
+  stamp: sha256:4ee520ff73492b6af695eb8cd487621fc898e8d1c19358687e1b65073c1a6d8a
+attrs:
+  priority: must
+  origin: ai
+key: e597d457-2cc9-4f53-a593-4d596d75d828

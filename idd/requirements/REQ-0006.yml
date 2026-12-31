@@ -1,0 +1,29 @@
+uid: REQ-0006
+type: requirement
+status: proposed
+title: Read a chosen share of the past in random blocks
+text: --attn-blocks SHARE reads, for every new token, blocks of 32 neighbouring tokens,
+  the same for all heads that share them, about SHARE of the past in all. Below about
+  300 tokens everything is read.
+rationale: Asked for by the owner. The same as llama-fork REQ-0007 and REQ-0022.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: ASM-0002
+  type: assumes
+  stamp: sha256:22e1daf4a9f405e1d0426dc9e1abc4624511c017cb8533087e204bda25a87d0e
+- target: ASM-0003
+  type: assumes
+  stamp: sha256:863b8a025f364f76ab5a539d8cfe45f5acc9e8a682b731a62ff3b9cfce526b93
+- target: evidence:FND-0021
+  type: supported_by
+  stamp: sha256:581a5416890934d2038aa4f4ce4153988953353e1db98fbfc956a61cd0b332d2
+- target: evidence:FND-0022
+  type: supported_by
+  stamp: sha256:e0108d7e2359b81f157bc36a8e2156be3e4030b50aabfa0ae63493b325d41e43
+attrs:
+  priority: must
+  origin: hybrid
+key: bafef091-84ec-41c8-871e-a41e729695a4

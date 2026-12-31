@@ -1,0 +1,10 @@
+uid: CON-0003
+type: constraint
+status: proposed
+title: No packages from others
+text: The original project uses Rust's own library and its own kernels, and nothing
+  else. So does this fork.
+normative: true
+attrs:
+  origin: ai
+key: 67a0c0d6-a3a9-4cf8-8a4d-d02708a6e718

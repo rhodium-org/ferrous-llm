@@ -1,0 +1,10 @@
+uid: ASM-0002
+type: assumption
+status: proposed
+title: One chat at a time
+text: The engine has one memory and one position in it. rollback_kv and reset_cache
+  are the only ways back.
+normative: true
+attrs:
+  origin: ai
+key: 3c988ba3-ef2c-4ae3-ba13-f97c97ced3de

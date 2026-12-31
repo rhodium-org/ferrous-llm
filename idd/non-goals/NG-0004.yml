@@ -1,0 +1,9 @@
+uid: NG-0004
+type: non_goal
+status: proposed
+title: Training or changing models
+text: Everything works on models as published.
+normative: false
+attrs:
+  origin: ai
+key: d664d29d-92fd-44e6-8406-472989ec06c1

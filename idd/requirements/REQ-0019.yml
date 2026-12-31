@@ -1,0 +1,18 @@
+uid: REQ-0019
+type: requirement
+status: proposed
+title: Compare with the best exact method and with the unmodified engine
+text: On the same card, whole tokens as well as the part that was changed, in alternating
+  rounds.
+normative: true
+links:
+- target: RSK-0004
+  type: mitigates
+  stamp: sha256:909ce9fcb00b6c0006d088865b41a02493a09dc867a039814970baf9e8730fd3
+- target: evidence:FND-0008
+  type: supported_by
+  stamp: sha256:c9afe177ced18fffea3f5058d2143ba218e2467f427c0c36915eeea966515495
+attrs:
+  priority: must
+  origin: ai
+key: 4736536f-8fa9-4d32-b6a3-cc9e2c7e3bf8

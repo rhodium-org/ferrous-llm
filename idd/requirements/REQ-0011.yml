@@ -1,0 +1,21 @@
+uid: REQ-0011
+type: requirement
+status: proposed
+title: Cross between card and processor once per token
+text: The processor chooses the blocks of all layers before a token starts, and the
+  card reports afterwards how much attention each got. Lists of another length do
+  not make the engine record its graph again.
+rationale: Choosing on the card would need a second set of rules. Recording a graph
+  takes longer than a token.
+normative: true
+links:
+- target: REQ-0006
+  type: derives_from
+  stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
+- target: ASM-0003
+  type: assumes
+  stamp: sha256:863b8a025f364f76ab5a539d8cfe45f5acc9e8a682b731a62ff3b9cfce526b93
+attrs:
+  priority: must
+  origin: ai
+key: 671141d7-94f6-4b34-99dd-084a81f7259c

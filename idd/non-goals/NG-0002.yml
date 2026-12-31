@@ -1,0 +1,11 @@
+uid: NG-0002
+type: non_goal
+status: proposed
+title: Other kinds of attention
+text: Latent attention (DeepSeek), sliding windows, the hybrid Qwen 3.5 and Qwen
+  4 layers, attention with sinks or capped scores, and the batches of speculative
+  decoding keep the normal attention.
+normative: false
+attrs:
+  origin: ai
+key: 930f964a-84d7-4263-baa6-61a15dfe2e5a

@@ -1,0 +1,20 @@
+uid: REQ-0014
+type: requirement
+status: proposed
+title: Models split between card and processor
+text: When some layers stay with the processor, guided blocks and reading with far
+  tokens work on every layer, each where its keys and values are.
+rationale: The same as llama-fork REQ-0024. The engine is made for models that are
+  larger than the card.
+normative: true
+links:
+- target: REQ-0006
+  type: derives_from
+  stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
+- target: REQ-0012
+  type: derives_from
+  stamp: sha256:4cd3074ca1dbdd8c7a5e5d3c658872f03692b0133430279a49ca7fe6cde963f5
+attrs:
+  priority: should
+  origin: ai
+key: 07a818d1-985b-4791-8d72-ff09e88d5609

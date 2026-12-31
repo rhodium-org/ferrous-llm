@@ -1,0 +1,10 @@
+uid: RSK-0003
+type: risk
+status: proposed
+title: What was remembered of one conversation steers another
+text: Guided reading remembers where attention was. After a rollback, a reset or
+  another text that is wrong.
+normative: true
+attrs:
+  origin: ai
+key: fcee90fd-1b07-4a2f-85ae-97e101d3dd77

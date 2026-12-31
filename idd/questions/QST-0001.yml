@@ -1,0 +1,9 @@
+uid: QST-0001
+type: question
+status: proposed
+title: Should shared reads be on by default on the card?
+text: They are exact up to rounding, and rounding changes the wording of some replies.
+normative: false
+attrs:
+  origin: ai
+key: 0e83e261-753d-4b71-9030-e2d334097c5b

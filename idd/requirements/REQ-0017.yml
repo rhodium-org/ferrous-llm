@@ -1,0 +1,21 @@
+uid: REQ-0017
+type: requirement
+status: proposed
+title: Compare ways of answering from the same memory
+text: A command reads each chat of a file once and continues it in several ways,
+  from the same state, in turns, and prints the time per token, how often the next
+  word is the same, and the reply.
+rationale: Two runs of the program would differ in more than the way of answering,
+  and reading a long chat takes longer than the reply.
+normative: true
+links:
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+- target: RSK-0006
+  type: mitigates
+  stamp: sha256:09bfaada56c365b00ee0ff0abd1fba423b25613fa89462ea6c0168e2371fe573
+attrs:
+  priority: should
+  origin: ai
+key: 75d8f75f-e2d1-4984-b86e-08dfc5dd886d

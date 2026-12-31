@@ -1,0 +1,27 @@
+uid: REQ-0013
+type: requirement
+status: proposed
+title: Choose as the llama.cpp fork does
+text: The same input and seed give the same blocks and weights as the code of the
+  llama.cpp fork, for guided blocks and for reading.
+rationale: What was learned about the quality there only carries over if the rules
+  are the same. Written anew in Rust, because the engine takes no code in other languages,
+  and compared with recorded choices of the original.
+normative: true
+links:
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+- target: CON-0003
+  type: derives_from
+  stamp: sha256:d05cac95d848ade54c40182d0cea50d9bef547c5ad262ca0f39de91e18eb69c8
+- target: REQ-0006
+  type: derives_from
+  stamp: sha256:8fafdb04cc73aceee486be12e7aa836f6dd9707d0ea895cd117296882a1e0de3
+- target: REQ-0012
+  type: derives_from
+  stamp: sha256:4cd3074ca1dbdd8c7a5e5d3c658872f03692b0133430279a49ca7fe6cde963f5
+attrs:
+  priority: must
+  origin: ai
+key: 8609e1fa-ed7d-46e4-b859-e9d3bb93a41c

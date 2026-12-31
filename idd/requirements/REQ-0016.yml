@@ -1,0 +1,19 @@
+uid: REQ-0016
+type: requirement
+status: proposed
+title: Measure before building
+text: What a token of the unmodified engine takes at several lengths, and how much
+  of it is attention, is written down before a change is built. It is the most the
+  change can win.
+normative: true
+links:
+- target: RSK-0004
+  type: mitigates
+  stamp: sha256:909ce9fcb00b6c0006d088865b41a02493a09dc867a039814970baf9e8730fd3
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+attrs:
+  priority: must
+  origin: ai
+key: 8e412f58-ef57-4609-9a7f-913ef97ca558

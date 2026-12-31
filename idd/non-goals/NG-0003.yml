@@ -1,0 +1,9 @@
+uid: NG-0003
+type: non_goal
+status: proposed
+title: Running without a card
+text: That would be a new way of running the whole engine, not a change to its attention.
+normative: false
+attrs:
+  origin: ai
+key: dca51167-f5bc-4185-8c2f-576c42491247

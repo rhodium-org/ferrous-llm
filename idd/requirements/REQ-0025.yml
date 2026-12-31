@@ -1,0 +1,15 @@
+uid: REQ-0025
+type: requirement
+status: proposed
+title: Mark what was changed
+text: Every file of the original project that was changed says so at its top, and
+  the README says what the fork adds.
+normative: true
+links:
+- target: CON-0001
+  type: derives_from
+  stamp: sha256:4bd66526979c9d857582fd5f7ff3366583aeadce51553552fb747eeae2c1e08f
+attrs:
+  priority: must
+  origin: ai
+key: 25cb92b4-e3cb-4321-aff1-f16a5d5e298c

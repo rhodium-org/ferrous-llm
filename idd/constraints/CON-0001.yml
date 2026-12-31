@@ -1,0 +1,9 @@
+uid: CON-0001
+type: constraint
+status: proposed
+title: The Apache licence 2.0
+text: Licence and notices stay, and files that were changed say so.
+normative: true
+attrs:
+  origin: ai
+key: df5a026b-e563-4715-9f4b-995eec714ba1

@@ -1,0 +1,10 @@
+uid: ASM-0004
+type: assumption
+status: proposed
+title: No card, no engine
+text: The CUDA driver is opened before any option is looked at, all working memory
+  comes from it, and the last step of every token runs on the card, also with --cpu-only.
+normative: true
+attrs:
+  origin: ai
+key: 4f527a93-279d-46e9-a097-43e015e0a77b

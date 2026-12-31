@@ -1,0 +1,17 @@
+uid: REQ-0024
+type: requirement
+status: proposed
+title: Send nothing to the original project without the owner's decision
+text: No issue, comment or change is posted there by an assistant on its own.
+normative: true
+links:
+- target: INT-0002
+  type: derives_from
+  stamp: sha256:320c4c14ff8073796ad38e1293b41a74122e3c9ca6b9eceeceb887bb286f0dab
+- target: CON-0001
+  type: derives_from
+  stamp: sha256:4bd66526979c9d857582fd5f7ff3366583aeadce51553552fb747eeae2c1e08f
+attrs:
+  priority: must
+  origin: ai
+key: 37b6a4b2-a4dd-4028-8267-051df20ac8da

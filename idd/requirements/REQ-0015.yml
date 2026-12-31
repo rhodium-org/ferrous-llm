@@ -1,0 +1,16 @@
+uid: REQ-0015
+type: requirement
+status: proposed
+title: Show whether a method was at work
+text: With an option on, one line of the summary says how many tokens were computed
+  with it, how much of the past was read, how often everything was read, and what
+  choosing took.
+normative: true
+links:
+- target: RSK-0005
+  type: mitigates
+  stamp: sha256:f31f7fe4218ff9966e62bf976660d1820345925217a3bf46f3f5a90e9c70a9ca
+attrs:
+  priority: must
+  origin: ai
+key: 518d2a54-a7e5-4c5d-b874-17d3a1cfb3bc
