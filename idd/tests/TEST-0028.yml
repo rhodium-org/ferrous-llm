@@ -1,0 +1,17 @@
+uid: TEST-0028
+type: test
+status: proposed
+title: Without a card a model writes the same
+text: 'without_a_card_the_last_step_is_the_same: on a machine with a card, the logits
+  of a tiny random model with all layers on the processor are the same up to rounding
+  whether the last step runs on the card or on the processor, and so is the likeliest
+  word.'
+normative: false
+links:
+- target: REQ-0028
+  type: verifies
+  stamp: sha256:95394f7acf075665da9271192b2f7dd92600d7fa226c7d722897724ac696fcdc
+attrs:
+  origin: ai
+  method: automated
+key: 19042ab9-4d75-40cd-a90f-3e2ddbf188ba

@@ -1,7 +1,7 @@
 uid: ASM-0004
 type: assumption
 status: proposed
-title: No card, no engine
+title: The original engine needs a card for every token
 text: The CUDA driver is opened before any option is looked at, all working memory
   comes from it, and the last step of every token runs on the card, also with --cpu-only.
 normative: true

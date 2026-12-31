@@ -1,0 +1,26 @@
+uid: REQ-0028
+type: requirement
+status: proposed
+title: Run dense models without a card
+text: '--backend cpu runs a dense model on a machine without an NVIDIA driver: every
+  layer, the last norm, the output head and the choice of the likeliest word on the
+  processor. Models whose layers need the card are refused, with the reason. Without
+  the option the engine needs a card as before.'
+rationale: The owner wants processor results from a machine without a card. All of
+  the engine's contact with the card goes through one table of driver functions,
+  and with every layer on the processor only the last step still ran on the card,
+  so a table that works in ordinary memory and that last step are enough. The option
+  has the name that the engine's own error message already gives it. The alternative,
+  timing the attention alone, would not show what a whole token takes.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: INT-0003
+  type: derives_from
+  stamp: sha256:844c4baed0f3d0300881fe3fb428ad9bff4cb432de475cd6d1b4f823c8e4d3d2
+attrs:
+  origin: ai
+  priority: must
+key: 97666e56-c099-4bb6-ae6a-84567b7eb80b

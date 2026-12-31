@@ -25,6 +25,8 @@ use read::Entry;
 /// What was asked for. Without any of it the engine works as the original.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
+    /// the loops of the original engine on the processor, to compare with; only for `longchat`
+    pub original: bool,
     /// `--attn-shared`: exact up to rounding
     pub shared: bool,
     /// `--attn-blocks SHARE`: how much of the past a new token reads
@@ -36,25 +38,29 @@ pub struct Options {
 }
 
 impl Options {
+    /// Does anything of this change how the past is read?
     pub fn any(&self) -> bool {
-        *self != Self::default()
+        self.shared || self.blocks.is_some() || self.read_far.is_some()
     }
 
     pub fn check(self) -> Result<Self, String> {
         match self.blocks {
             Some(s) if !(s > 0.0 && s <= 1.0) => Err(format!("--attn-blocks needs a share above 0 and up to 1, not {s}")),
+            _ if self.original && self.any() => Err("the original way of reading goes with no other".into()),
             _ if self.read_limit.is_some_and(|x| self.read_far.is_none() || !(x >= 1.0)) => Err("a limit needs far tokens, and is at least 1".into()),
             _ => Ok(self),
         }
     }
 
-    /// A way of reading by its name in `longchat`: normal, shared, b0.25 (blocks), far1024, max16 (a limit for far tokens), or several joined by +.
+    /// A way of reading by its name in `longchat`: normal, original, shared, b0.25 (blocks), far1024, max16 (a limit for far tokens), or several
+    /// joined by +.
     pub fn named(way: &str) -> Result<Self, String> {
         let mut o = Self::default();
         for part in way.split('+') {
             let bad = |_| format!("unknown way of reading '{way}'");
             match part {
                 "normal" => {}
+                "original" => o.original = true,
                 "shared" => o.shared = true,
                 _ if part.starts_with("far") => o.read_far = Some(part[3..].parse().map_err(|e: std::num::ParseIntError| bad(e.to_string()))?),
                 _ if part.starts_with("max") => o.read_limit = Some(part[3..].parse().map_err(|e: std::num::ParseFloatError| bad(e.to_string()))?),
@@ -270,6 +276,12 @@ impl Attention {
         }
         self.stats.batches_far += 1;
         Ok(Some(Lists::PerLayer))
+    }
+
+    /// Does `on_processor` compute the attention of layers that are not on the card? Otherwise the loops of the original engine do.
+    // tl: implements ferrous-fork/REQ-0005, ferrous-fork/REQ-0029
+    pub fn takes_processor(&self) -> bool {
+        cpu::enabled() && !self.opts.original
     }
 
     /// The attention of a layer that is not on the card. Without an option, or for a layer that keeps the original attention, everything is read.

@@ -10,9 +10,10 @@
 //!   text WAY CHAT "..."                                       with --text: the reply as a string in JSON, without the token that ends it
 //!   at WAY CHAT TOKENS ROUND MS                               with --at: the time per token when only so much was read
 //!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`
-//! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +. An
-//! experiment: far1024+max16, where no drawn block counts more than 16 times
-// tl: implements ferrous-fork/REQ-0016, ferrous-fork/REQ-0017
+//! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +. far1024+max16
+//! (--read-limit 16) lets no drawn block count more than 16 times. original: on the processor, the loops of the original engine; there normal has shared
+//! reads, because they give the same bits
+// tl: implements ferrous-fork/REQ-0016, ferrous-fork/REQ-0017, ferrous-fork/REQ-0029
 
 use std::io::Write;
 use std::sync::Arc;
@@ -25,7 +26,8 @@ use crate::model::{LayerStorage, LlmModel, LoadOptions};
 use crate::profiler::RunStats;
 
 const USAGE: &str = "usage: ferrous-llm longchat --model FILE --chats FILE [--ways normal,...] [--read WAY] [--max-tokens 100] [--rounds 1]
-  [--at 1000,6000] [--first 0] [--step 1] [--ctx N] [--max-batch 16] [--threads N] [--vram-mb N] [--cpu-only] [--text] [--attn-alone]";
+  [--at 1000,6000] [--first 0] [--step 1] [--ctx N] [--max-batch 16] [--threads N] [--vram-mb N] [--cpu-only] [--text] [--attn-alone]
+  [--backend cuda|cpu] [--rest SECONDS]";
 
 struct Args {
     model: String,
@@ -39,6 +41,10 @@ struct Args {
     step: usize,
     text: bool,
     alone: bool,
+    /// on the processor, without a card
+    no_card: bool,
+    /// a pause before each way, for a laptop that slows down when it is hot
+    rest: usize,
     load: LoadOptions,
 }
 
@@ -55,6 +61,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         step: 1,
         text: false,
         alone: false,
+        no_card: false,
+        rest: 0,
         load: LoadOptions { max_ctx: 0, ..Default::default() },
     };
     let mut it = args.iter();
@@ -80,6 +88,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     "--max-batch" => a.load.max_batch = n()?,
                     "--threads" => a.load.cpu_threads = n()?,
                     "--vram-mb" => a.load.vram_budget_mb = n()?,
+                    "--rest" => a.rest = n()?,
+                    "--backend" if v == "cpu" || v == "cuda" => {
+                        a.no_card = v == "cpu";
+                        a.load.force_cpu_only |= a.no_card;
+                    }
                     _ => return Err(format!("unknown option {flag}\n{USAGE}")),
                 }
             }
@@ -181,7 +194,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if a.load.max_ctx == 0 {
         a.load.max_ctx = longest + a.n_gen + 8;
     }
-    let cuda = Arc::new(CudaContext::new(0)?);
+    let cuda = Arc::new(if a.no_card { CudaContext::without_card() } else { CudaContext::new(0)? });
     let kernels = Arc::new(GpuKernels::load(&cuda)?);
     let mut model = LlmModel::load(&a.model, cuda, kernels, &a.load)?;
     let (batch, mut out) = (model.scratch.max_batch, std::io::stdout());
@@ -220,6 +233,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 }
                 for round in 1..=a.rounds {
                     for way in &a.ways {
+                        std::thread::sleep(std::time::Duration::from_secs(a.rest as u64));
                         switch(&mut model, way)?;
                         let r = answer(&mut model, pos, chat[pos], a.n_gen, None)?;
                         say(format!("at {way} {ic} {pos} {round} {:.2}", median(&r.ms)));
@@ -241,6 +255,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut first: Vec<u32> = Vec::new();
         for round in 1..=a.rounds {
             for (iw, way) in a.ways.iter().enumerate() {
+                std::thread::sleep(std::time::Duration::from_secs(a.rest as u64));
                 switch(&mut model, way)?;
                 let own = answer(&mut model, n, chat[n], a.n_gen, None)?;
                 if iw == 0 && round == 1 {

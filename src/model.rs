@@ -1,4 +1,4 @@
-// Changed in the fork rhodium-org/ferrous-llm: hooks for src/attn (the field `attn`), graphs can be dropped, FERROUS_ANY_CTX.
+// Changed in the fork rhodium-org/ferrous-llm: hooks for src/attn (the field `attn`) and src/host.rs, graphs can be dropped, FERROUS_ANY_CTX.
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
@@ -748,6 +748,9 @@ impl LlmModel {
             kv_heads_per_layer,
         };
 
+        if !cuda.has_card() {
+            crate::host::refuses(&gguf, &cfg, opts.force_cpu_only)?;
+        }
         let vram_start = cuda.allocated_vram.load(std::sync::atomic::Ordering::Relaxed);
         let (free_vram, total_vram) = cuda.mem_info()?;
         let vram_budget = if opts.vram_budget_mb > 0 {
@@ -2829,6 +2832,16 @@ impl LlmModel {
             // Final GPU Head (H2D + RMSNorm + LM Head + Argmax/Logits — 1 CUDA Graph launch on decode!)
             let t_head = Instant::now();
             let n_logit_rows = if !is_decode && b_cnt > 1 { 1 } else { b_cnt };
+            // Fork: --backend cpu, see src/host.rs
+            if !self.cuda.has_card() {
+                let x = &mut self.cpu_x_host[(b_cnt - n_logit_rows) * dim..b_cnt * dim];
+                crate::host::last_step(&self.cpu_pool, &self.cfg, &self.output_norm, &self.lm_head, x, &mut self.cpu_q8_x, &mut self.scratch);
+                self.kv.pos = start_pos + b_cnt;
+                if is_decode {
+                    stats.t_cpu_experts_s += dur_s(t_head.elapsed());
+                }
+                return Ok((greedy_gpu_only.then(|| self.argmax_row(0)), n_logit_rows));
+            }
             if is_decode && b_cnt <= 8 {
                 self.scratch.h_x.as_f32_mut_slice()[..b_cnt * dim]
                     .copy_from_slice(&self.cpu_x_host[..b_cnt * dim]);
@@ -4464,7 +4477,7 @@ impl LlmModel {
             }
 
             // Fork: keys and values are read once for the heads that share them, with the same bits as BARRIER 2 below, see src/attn/cpu.rs
-            if win_l == 0 && softcap == 0.0 && hd % 8 == 0 && crate::attn::cpu::enabled() {
+            if win_l == 0 && softcap == 0.0 && hd % 8 == 0 && self.attn.takes_processor() {
                 let total_qh = b_cnt * n_heads;
                 let q_ptr = self.cpu_q.as_mut_ptr() as usize;
                 let (q_norm, cfg) = (meta.attn_q_norm.as_deref(), &self.cfg);

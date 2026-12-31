@@ -1,9 +1,16 @@
 uid: NG-0003
 type: non_goal
-status: proposed
+status: deleted
 title: Running without a card
 text: That would be a new way of running the whole engine, not a change to its attention.
 normative: false
 attrs:
   origin: ai
+deleted:
+  date: '2026-12-31'
+  reason: 'The owner asked for processor results from a machine without a card, and
+    it turned out to be a small change: REQ-0028'
+  fingerprint: sha256:1698bfe0f4f4f586383923e2c00c6afac9fd317f6f6807b22046c6809d6373e1
+  from: proposed
+  outright: true
 key: dca51167-f5bc-4185-8c2f-576c42491247

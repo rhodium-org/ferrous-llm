@@ -1,4 +1,4 @@
-// Changed in the fork rhodium-org/ferrous-llm: the command longchat, the options --attn-shared, --attn-blocks and --read-far.
+// Changed in the fork rhodium-org/ferrous-llm: the command longchat, the options --attn-shared, --attn-blocks, --read-far, --read-limit and --backend.
 #![allow(dead_code)]
 mod attn;
 mod cuda;
@@ -8,6 +8,7 @@ mod dflash2;
 mod direct_io_unix;
 mod gguf;
 mod gpu_ops;
+mod host;
 mod iq_tables;
 mod longchat;
 mod model;
@@ -127,11 +128,13 @@ OPTIONS:
   --think / --no-think  Enable or suppress <think> reasoning block (when supported)
   --no-preload          Disable startup MoE cache pre-warming (for cold-start A/B tests)
   --cpu-only            Force tiered CPU/NVMe path for dense layers (testing)
+  --backend <cuda|cpu>  cpu = a dense model on a machine without an NVIDIA card (this fork, default: cuda)
 
 LONG CHATS (this fork, all off by default):
   --attn-shared         Read keys and values once for all heads that share them: faster, exact up to rounding
   --attn-blocks <F>     For a new token, read only this share of the past, in guided random blocks: approximate, 0.25 recommended
   --read-far <N>        While a long prompt is read, see its start, the newest tokens and N random ones from in between: approximate, 1024 recommended
+  --read-limit <X>      With --read-far, a random block counts at most X times (default: no limit)
 "#
     );
 }
@@ -163,6 +166,7 @@ struct CliArgs {
     spec_k: usize,
     runs: usize,
     cpu_only: bool,
+    no_card: bool,
     think: Option<bool>,
     preload: bool,
     attn: attn::Options,
@@ -208,6 +212,7 @@ fn parse_args() -> Result<CliArgs, String> {
         spec_k: 4,
         runs: 2,
         cpu_only: false,
+        no_card: false,
         think: None,
         preload: true,
         attn: attn::Options::default(),
@@ -249,12 +254,22 @@ fn parse_args() -> Result<CliArgs, String> {
             "--spec-k" => { cli.spec_k = next(i)?.parse().map_err(|_| "bad --spec-k")?; i += 2; }
             "--runs" => { cli.runs = next(i)?.parse().map_err(|_| "bad --runs")?; i += 2; }
             "--cpu-only" => { cli.cpu_only = true; i += 1; }
+            "--backend" => {
+                cli.no_card = match next(i)?.as_str() {
+                    "cuda" => false,
+                    "cpu" => true,
+                    other => return Err(format!("Unknown --backend: {other} (expected cuda|cpu)")),
+                };
+                cli.cpu_only |= cli.no_card;
+                i += 2;
+            }
             "--think" => { cli.think = Some(true); i += 1; }
             "--no-think" => { cli.think = Some(false); i += 1; }
             "--no-preload" => { cli.preload = false; i += 1; }
             "--attn-shared" => { cli.attn.shared = true; i += 1; }
             "--attn-blocks" => { cli.attn.blocks = Some(next(i)?.parse().map_err(|_| "bad --attn-blocks")?); i += 2; }
             "--read-far" => { cli.attn.read_far = Some(next(i)?.parse().map_err(|_| "bad --read-far")?); i += 2; }
+            "--read-limit" => { cli.attn.read_limit = Some(next(i)?.parse().map_err(|_| "bad --read-limit")?); i += 2; }
             other => return Err(format!("Unknown argument: {other}")),
         }
     }
@@ -393,7 +408,7 @@ fn run_main() -> Result<(), String> {
         return cmd_tokenize(&cli);
     }
 
-    let cuda = Arc::new(CudaContext::new(0)?);
+    let cuda = Arc::new(if cli.no_card { CudaContext::without_card() } else { CudaContext::new(0)? });
     let kernels = Arc::new(GpuKernels::load(&cuda)?);
 
     let spec_mode = match cli.spec.as_str() {
@@ -435,6 +450,10 @@ fn run_main() -> Result<(), String> {
     let _ = cli.attn.clone().check()?;
     if cli.attn.any() && matches!(peek_arch.as_str(), "deepseek2" | "qwen35" | "qwen4exp") {
         eprintln!("[attn] {peek_arch} keeps the normal attention: it has another kind than --attn-shared, --attn-blocks and --read-far work on");
+    }
+
+    if cli.no_card && matches!(peek_arch.as_str(), "deepseek2" | "qwen35" | "qwen4exp") {
+        return Err(format!("--backend cpu: {peek_arch} needs a card for some of its layers"));
     }
 
     // Detect DeepSeek-V2 / V3 / R1 / Moonlight (`deepseek2`) MLA + MoE architecture early!
@@ -1180,7 +1199,7 @@ fn run_main() -> Result<(), String> {
             cpu_threads: cli.threads,
             max_batch: 16,
             decode_batch: 1,
-            force_cpu_only: false,
+            force_cpu_only: cli.no_card,
             preload: false,
         };
         eprintln!("[spec] Loading draft model: {dp}");

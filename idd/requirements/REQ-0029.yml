@@ -1,0 +1,22 @@
+uid: REQ-0029
+type: requirement
+status: proposed
+title: Let the original loops take turns with the changed ones
+text: In longchat the way named original computes the attention on the processor
+  with the loops of the original engine, in the same run and from the same memory
+  as the others. On a card it is the same as normal.
+rationale: Shared reads are always on for the processor, because they give the same
+  bits, so normal is no longer what the original engine takes. FERROUS_ATTN_SHARED=0
+  shows it only in a run of its own, and a laptop changes its speed with its temperature.
+normative: true
+links:
+- target: REQ-0005
+  type: derives_from
+  stamp: sha256:5fc5e81f840b1f1e343f5f3f8b9ab3c32e6f3b0e66ee134501b75d9bbe2ba81f
+- target: REQ-0017
+  type: derives_from
+  stamp: sha256:ce18c6202f00cb05895690608021424d3b356e0a0657e7239864ca7548b1bb58
+attrs:
+  origin: ai
+  priority: must
+key: 2a2eb897-26b5-4792-aee2-75a421449f80

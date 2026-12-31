@@ -441,12 +441,18 @@ mod model {
         g.write(path);
     }
 
-    fn load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, opts: LoadOptions) -> LlmModel {
-        let path = std::env::temp_dir().join(format!("ferrous_attn_{arch}_{layers}_{}.gguf", std::process::id()));
+    fn try_load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, opts: LoadOptions) -> Result<LlmModel, String> {
+        static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let file = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("ferrous_attn_{}_{file}.gguf", std::process::id()));
         write_model(&path, arch, layers);
-        let m = LlmModel::load(&path, cuda.clone(), kernels.clone(), &LoadOptions { max_ctx: 9000, cpu_threads: 4, ..opts }).unwrap();
+        let m = LlmModel::load(&path, cuda.clone(), kernels.clone(), &LoadOptions { max_ctx: 9000, cpu_threads: 4, ..opts });
         std::fs::remove_file(&path).unwrap();
         m
+    }
+
+    fn load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, opts: LoadOptions) -> LlmModel {
+        try_load(cuda, kernels, arch, layers, opts).unwrap()
     }
 
     fn text(n: usize) -> Vec<u32> {
@@ -599,6 +605,64 @@ mod model {
         check_reading(&mut m);
     }
 
+    fn no_card() -> (Arc<CudaContext>, Arc<GpuKernels>) {
+        let cuda = Arc::new(CudaContext::without_card());
+        let kernels = Arc::new(GpuKernels::load(&cuda).unwrap());
+        (cuda, kernels)
+    }
+
+    // tl: verifies ferrous-fork/REQ-0002, ferrous-fork/REQ-0009, ferrous-fork/REQ-0010, ferrous-fork/REQ-0028, ferrous-fork/REQ-0029
+    #[test]
+    fn a_model_without_a_card() {
+        let ((cuda, kernels), on_processor) = (no_card(), || LoadOptions { force_cpu_only: true, ..Default::default() });
+        let mut m = load(&cuda, &kernels, "qwen2", LAYERS, on_processor());
+        assert!(!cuda.has_card() && m.gpu_layer_count == 0);
+        check_replies(&mut m, true);
+        check_reading(&mut m);
+
+        // the loops of the original engine give the same bits, in a prompt and in a reply, and guesses in one batch are answered one by one
+        let (prompt, more) = (text(1100), text(1112)[1100..].to_vec());
+        let mut seen = Vec::new();
+        for name in ["normal", "original"] {
+            way(&mut m, name);
+            assert!(m.attn.takes_processor() == (name == "normal"));
+            seen.push((read(&mut m, &prompt), reply(&mut m, &more)));
+            m.rollback_kv(prompt.len());
+            let mut stats = RunStats::default();
+            let (best, rows) = m.forward_tokens(&more[..4], true, true, &mut stats).unwrap();
+            assert!(rows == 4 && best == Some(m.argmax_row(0)));
+            for i in 0..4 {
+                let likeliest = seen[0].1[i].iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+                assert!(m.argmax_row(i) == likeliest as u32 && error(m.logits_row(i), &seen[0].1[i]) < 0.1);
+            }
+        }
+        assert!(seen[0] == seen[1]);
+
+        // what needs the card says so
+        let why = |arch, opts| try_load(&cuda, &kernels, arch, LAYERS, opts).err().unwrap();
+        assert!(why("qwen3moe", on_processor()).contains("experts") && why("qwen2", LoadOptions::default()).contains("--cpu-only"));
+        assert!(cuda.stream_begin_capture(cuda.compute_stream).is_err());
+    }
+
+    // tl: verifies ferrous-fork/REQ-0028
+    #[test]
+    fn without_a_card_the_last_step_is_the_same() {
+        let (_guard, cuda, kernels) = super::setup();
+        let (own_cuda, own_kernels) = no_card();
+        let (prompt, more) = (text(600), text(620)[600..].to_vec());
+        for arch in ["qwen2", "gemma3"] {
+            let opts = || LoadOptions { force_cpu_only: true, ..Default::default() };
+            let (mut a, mut b) = (load(cuda, kernels, arch, LAYERS, opts()), load(&own_cuda, &own_kernels, arch, LAYERS, opts()));
+            let (x, y) = ((read(&mut a, &prompt), reply(&mut a, &more)), (read(&mut b, &prompt), reply(&mut b, &more)));
+            let worst = x.1.iter().zip(&y.1).map(|(x, y)| error(y, x)).fold(error(&y.0, &x.0), f64::max);
+            // the layers are the same to the bit, so only the rounding of the last step is left
+            assert!(worst < 0.001, "assert: {arch}: the output differs by {worst:.1e}");
+            let mut stats = RunStats::default();
+            let next = [&mut a, &mut b].map(|m| m.forward_tokens(&more[..1], true, true, &mut stats).unwrap().0);
+            assert!(next[0] == next[1] && next[0].is_some());
+        }
+    }
+
     // tl: verifies ferrous-fork/REQ-0014
     #[test]
     fn a_model_split_between_card_and_processor() {
@@ -639,7 +703,8 @@ mod model {
         assert!(!Options::default().any() && Options::named("normal").unwrap() == Options::default());
         let o = Options::named("shared+b0.25+far1024").unwrap();
         assert!(o.shared && o.blocks == Some(0.25) && o.read_far == Some(1024));
-        for bad in ["b0", "b1.5", "bx", "far", "fast", ""] {
+        assert!(Options::named("far1024+max16").unwrap().read_limit == Some(16.0) && !Options::named("original").unwrap().any());
+        for bad in ["b0", "b1.5", "bx", "far", "fast", "", "max16", "far1024+max0", "original+shared"] {
             assert!(Options::named(bad).is_err(), "{bad}");
         }
     }
