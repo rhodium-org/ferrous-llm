@@ -13,8 +13,8 @@ const PTX: &[u8] = &[];
 
 /// warps of a thread block, as in the kernel
 const WARPS: usize = 8;
-/// strands that `attn_shared_merge` has room for
-const MAX_STRANDS: usize = 1024;
+/// parts of a head that `attn_shared_merge` has room for
+const MAX_PARTS: usize = 256;
 
 /// The numbers of a model that matter here.
 #[derive(Clone, Copy, Debug)]
@@ -105,8 +105,8 @@ impl Card {
         let module = ctx.load_ptx(&text)?;
         let units = (ctx.sm_count.max(1)) as usize;
         let (heads, group) = (shape.n_heads, shape.group());
-        // strands of all tokens of a batch
-        let strands = (1..=shape.max_batch.max(1)).map(|b| b * Self::cut(units, shape.n_kv, b).1).max().unwrap_or(1);
+        // parts of all tokens of a batch
+        let parts = (1..=shape.max_batch.max(1)).map(|b| b * Self::cut(units, shape.n_kv, b)).max().unwrap_or(1);
         let lists = shape.n_layers * shape.n_kv;
         let entries = lists * (shape.max_seq / W + 2);
         Ok(Self {
@@ -116,8 +116,8 @@ impl Card {
             _module: module,
             shape,
             units,
-            meta: GpuBuf::alloc(ctx, strands * heads * 8)?,
-            part: GpuBuf::alloc(ctx, strands * heads * shape.head_dim * 4)?,
+            meta: GpuBuf::alloc(ctx, parts * heads * 8)?,
+            part: GpuBuf::alloc(ctx, parts * heads * shape.head_dim * 4)?,
             total: GpuBuf::alloc(ctx, shape.n_layers * heads * 8)?,
             offs: GpuBuf::alloc(ctx, (lists + 1) * 4)?,
             entries: GpuBuf::alloc(ctx, entries * size_of::<Entry>())?,
@@ -138,15 +138,10 @@ impl Card {
         }
     }
 
-    /// Thread blocks per key head (and per 8 tokens of a batch), and strands per query head and token: about two thread blocks for every unit of the card.
-    fn cut(units: usize, n_kv: usize, batch: usize) -> (usize, usize) {
-        if batch == 1 {
-            let blocks = (2 * units).div_ceil(n_kv).min(MAX_STRANDS / WARPS);
-            (blocks, blocks * WARPS)
-        } else {
-            let blocks = (2 * units / (n_kv * batch.div_ceil(WARPS))).clamp(1, MAX_STRANDS);
-            (blocks, blocks)
-        }
+    /// Thread blocks per key head (and per 8 tokens of a batch), about two for every unit of the card. Each leaves one part per query head and token.
+    fn cut(units: usize, n_kv: usize, batch: usize) -> usize {
+        let others = n_kv * if batch == 1 { 1 } else { batch.div_ceil(WARPS) };
+        (2 * units / others).clamp(1, MAX_PARTS)
     }
 
     // tl: implements ferrous-fork/REQ-0004
@@ -155,7 +150,7 @@ impl Card {
         if j.batch == 0 || j.batch > s.max_batch || j.layer >= s.n_layers {
             return Err(format!("shared reads: a batch of {} in layer {} was not planned for", j.batch, j.layer));
         }
-        let (blocks, strands) = Self::cut(self.units, s.n_kv, j.batch);
+        let parts = Self::cut(self.units, s.n_kv, j.batch);
         let by_token = (j.batch > 1) as i32;
         let (offs, entries, mass) = match j.lists {
             Lists::All => (0, 0, 0),
@@ -164,12 +159,12 @@ impl Card {
         };
         let per_head = (j.lists == Lists::PerHead) as i32;
         let list = (if j.lists == Lists::PerHead { j.layer * s.n_kv } else { j.layer }) as i32;
-        let (n_kv, start, batch, n_strands) = (s.n_kv as i32, j.start_pos as i32, j.batch as i32, strands as i32);
+        let (n_kv, start, batch, n_parts) = (s.n_kv as i32, j.start_pos as i32, j.batch as i32, parts as i32);
         let total = self.total.ptr + (j.layer * s.n_heads * 8) as u64;
         let (n_q, head_dim) = (s.n_heads as i32, s.head_dim as i32);
         ctx.launch(
             self.fn_part,
-            (blocks as u32, s.n_kv as u32, if by_token == 1 { j.batch.div_ceil(WARPS) as u32 } else { 1 }),
+            (parts as u32, s.n_kv as u32, if by_token == 1 { j.batch.div_ceil(WARPS) as u32 } else { 1 }),
             (32 * WARPS as u32, 1, 1),
             0,
             ctx.compute_stream,
@@ -181,7 +176,7 @@ impl Card {
             (128, 1, 1),
             0,
             ctx.compute_stream,
-            &mut args![self.meta.ptr, self.part.ptr, total, j.out, j.out_q8, n_q, head_dim, n_strands],
+            &mut args![self.meta.ptr, self.part.ptr, total, j.out, j.out_q8, n_q, head_dim, n_parts],
         )
     }
 

@@ -2,9 +2,10 @@
 // original project; `gqa_attention_f16` in attention.cu gives the same result with other rounding.
 //
 // The past is a list of blocks of 32 tokens: all of them, or those that were chosen. The list is cut into strands. One warp works through one strand,
-// for one token and the G query heads of one key head, and leaves a partial softmax: the largest score, the sum of the weights, and the weighted
-// sum of the values. `attn_shared_merge` puts the strands of a head together. For one new token there are many strands, so that the whole card has
-// work; for the tokens of a prompt the warps of a thread block take one token each and walk over the same rows, which then come from the cache.
+// for one token and the G query heads of one key head, and ends with a partial softmax: the largest score, the sum of the weights, and the weighted
+// sum of the values. For one new token every warp of a thread block has a strand of its own, and the block puts them together before it leaves its
+// part. For the tokens of a prompt the warps of a block take one token each and walk over the same rows, which then come from the cache.
+// `attn_shared_merge` puts the parts of a head together.
 #include "common.cuh"
 
 // how many rows are asked for at once: a warp that waits for one row at a time spends its life waiting
@@ -65,7 +66,7 @@ __device__ __forceinline__ void attn_shared_part(
     const uint32_t* __restrict__ offs,      // where each list starts in `entries`, or null: read everything
     const attn_entry* __restrict__ entries,
     float2* __restrict__ mass,              // [entry][G] largest score so far, sum of the weights of the block relative to it; may be null
-    float2* __restrict__ meta,              // [token][query head][strand] largest score, sum of the weights
+    float2* __restrict__ meta,              // [token][query head][part] largest score, sum of the weights
     float* __restrict__ part,               // same, [head_dim] weighted sum of the values
     int n_kv,
     int start_pos,
@@ -77,7 +78,9 @@ __device__ __forceinline__ void attn_shared_part(
     float scale
 ) {
     const int HD = 32 * R;
+    // [warp][row][query head], at the end room for what four warps hand over: largest score, sum and weighted sums of every head
     __shared__ float __align__(16) s_all[8][ROWS][8];
+    __shared__ float s_over[4][G][2 + 32 * R];
 
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, warps = blockDim.x >> 5;
     const int kh = blockIdx.y;
@@ -195,18 +198,51 @@ __device__ __forceinline__ void attn_shared_part(
         __syncwarp();
     }
 
+    if (!by_token) {
+        // half of the warps hand over to the other half, until one has it all
+        #pragma unroll 1
+        for (int half = warps >> 1; half > 0; half >>= 1) {
+            if (warp >= half && warp < 2 * half) {
+                float(*to)[2 + 32 * R] = s_over[warp - half];
+                #pragma unroll
+                for (int g = 0; g < G; ++g) {
+                    if (lane == 0) {
+                        to[g][0] = m[g];
+                        to[g][1] = l[g];
+                    }
+                    #pragma unroll
+                    for (int r = 0; r < R; ++r) to[g][2 + lane * R + r] = o[g][r];
+                }
+            }
+            __syncthreads();
+            if (warp < half) {
+                const float(*of)[2 + 32 * R] = s_over[warp];
+                #pragma unroll
+                for (int g = 0; g < G; ++g) {
+                    const float top = fmaxf(m[g], of[g][0]);
+                    const float a = expf(m[g] - top), b = expf(of[g][0] - top); // an empty strand has the sum 0
+                    l[g] = l[g] * a + of[g][1] * b;
+                    #pragma unroll
+                    for (int r = 0; r < R; ++r) o[g][r] = o[g][r] * a + of[g][2 + lane * R + r] * b;
+                    m[g] = top;
+                }
+            }
+            __syncthreads();
+        }
+        if (warp > 0) return;
+    }
+
+    const int parts = gridDim.x;
     #pragma unroll
     for (int g = 0; g < G; ++g) {
-        const size_t at = (((size_t)token * n_kv + kh) * G + g) * strands + strand;
+        const size_t at = (((size_t)token * n_kv + kh) * G + g) * parts + blockIdx.x;
         if (lane == 0) meta[at] = make_float2(m[g], l[g]);
-        if (i1 > i0) {
-            #pragma unroll
-            for (int r = 0; r < R; ++r) part[at * HD + lane * R + r] = o[g][r];
-        }
+        #pragma unroll
+        for (int r = 0; r < R; ++r) part[at * HD + lane * R + r] = o[g][r];
     }
 }
 
-// Grid: (strands / 8, n_kv, 1) for one new token, (strands, n_kv, batch / 8) for a prompt. Block: (256, 1, 1)
+// Grid: (parts, n_kv, 1) for one new token, (parts, n_kv, batch / 8) for a prompt. Block: (256, 1, 1)
 #define ATTN_SHARED_PART(G, D)                                                                                                                     \
     extern "C" __global__ void attn_shared_part_g##G##_d##D(                                                                                       \
         const float* Q, const __half* K, const __half* V, const uint32_t* offs, const attn_entry* entries, float2* mass, float2* meta,             \
@@ -219,7 +255,7 @@ __device__ __forceinline__ void attn_shared_part(
 ATTN_SHARED_PARTS(64)
 ATTN_SHARED_PARTS(128)
 
-// Puts the strands of one query head together and writes the result as `gqa_attention_f16` does, as numbers or as Q8_1.
+// Puts the parts of one query head together and writes the result as `gqa_attention_f16` does, as numbers or as Q8_1.
 // Grid: (n_q, batch, 1), Block: (128, 1, 1)
 extern "C" __global__ void attn_shared_merge(
     const float2* __restrict__ meta,
@@ -229,14 +265,14 @@ extern "C" __global__ void attn_shared_merge(
     block_q8_1* __restrict__ out_q8,    // [batch, n_q * head_dim / 32], may be null
     int n_q,
     int head_dim,
-    int strands
+    int parts                           // at most 256
 ) {
     const int qh = blockIdx.x, b = blockIdx.y, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
-    __shared__ float s_w[1024], s_r[4], s_o[4 * 256];
-    const size_t at = ((size_t)b * n_q + qh) * strands;
+    __shared__ float s_w[256], s_r[4], s_o[4 * 256];
+    const size_t at = ((size_t)b * n_q + qh) * parts;
 
     float top = LOWEST;
-    for (int s = tid; s < strands; s += blockDim.x) {
+    for (int s = tid; s < parts; s += blockDim.x) {
         const float2 v = meta[at + s];
         if (v.y > 0.0f) top = fmaxf(top, v.x);
     }
@@ -247,7 +283,7 @@ extern "C" __global__ void attn_shared_merge(
     __syncthreads();
 
     float sum = 0.0f;
-    for (int s = tid; s < strands; s += blockDim.x) {
+    for (int s = tid; s < parts; s += blockDim.x) {
         const float2 v = meta[at + s];
         const float w = (v.y > 0.0f) ? expf(v.x - top) : 0.0f;
         s_w[s] = w;
@@ -262,15 +298,12 @@ extern "C" __global__ void attn_shared_merge(
 
     const int reps = head_dim >> 5; // at most 4
     float a[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    #pragma unroll 4
-    for (int s = warp; s < strands; s += 4) {
+    #pragma unroll 8
+    for (int s = warp; s < parts; s += 4) {
         const float w = s_w[s];
         const float* p = part + (at + s) * head_dim + lane;
         #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            const float x = (r < reps) ? p[r * 32] : 0.0f;
-            a[r] += (w > 0.0f) ? w * x : 0.0f; // an empty strand left nothing there
-        }
+        for (int r = 0; r < 4; ++r) a[r] += (r < reps) ? w * p[r * 32] : 0.0f;
     }
     #pragma unroll
     for (int r = 0; r < 4; ++r) s_o[warp * 256 + r * 32 + lane] = a[r];

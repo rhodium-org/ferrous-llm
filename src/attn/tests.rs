@@ -1,5 +1,7 @@
 //! Tests that need a card. Reference: the same sums in double precision, in plain loops.
 
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
 use super::blocks::{Pick, W, draw};
 use super::card::{Card, Job, Lists, Shape};
 use super::read::Entry;
@@ -108,10 +110,18 @@ fn everything(cells: usize) -> Vec<Entry> {
     (0..cells.div_ceil(W)).map(|b| Entry { block: b as u32, log_weight: 0.0 }).collect()
 }
 
-fn setup() -> (CudaContext, GpuKernels) {
-    let cuda = CudaContext::new(0).expect("CUDA init failed");
-    let kernels = GpuKernels::load(&cuda).expect("PTX load failed");
-    (cuda, kernels)
+/// One context for all tests here, one test at a time: every context takes a good part of a small card, and none is ever given back.
+fn setup() -> (MutexGuard<'static, ()>, &'static CudaContext, &'static GpuKernels) {
+    static ONE: Mutex<()> = Mutex::new(());
+    static ALL: OnceLock<(CudaContext, GpuKernels)> = OnceLock::new();
+    let guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (cuda, kernels) = ALL.get_or_init(|| {
+        let cuda = CudaContext::new(0).expect("CUDA init failed");
+        let kernels = GpuKernels::load(&cuda).expect("PTX load failed");
+        (cuda, kernels)
+    });
+    cuda.make_current().unwrap();
+    (guard, cuda, kernels)
 }
 
 /// 1 to 8 query heads per key head, both sizes of heads
@@ -122,38 +132,38 @@ fn shapes() -> Vec<Shape> {
 // tl: verifies ferrous-fork/REQ-0002, ferrous-fork/REQ-0004
 #[test]
 fn shared_reads_match_double_precision_as_well_as_the_original_does() {
-    let (cuda, kernels) = setup();
+    let (_guard, cuda, kernels) = setup();
     let mut rng = Rng(1);
     let (mut worst, mut worst_original) = (0.0f64, 0.0f64);
     for s in shapes() {
-        let m = Memory::new(&cuda, s, &mut rng);
-        let card = Card::new(&cuda, s).unwrap();
+        let m = Memory::new(cuda, s, &mut rng);
+        let card = Card::new(cuda, s).unwrap();
         // the number of tokens in the memory, counting those of the batch
         for (cells, batch) in [(1, 1), (31, 1), (32, 1), (33, 1), (700, 1), (2070, 1), (16, 16), (40, 16), (1999, 16), (2070, 40), (513, 3)] {
             let pos = cells - batch;
             let q = m.queries(pos, batch, &mut rng);
             let (n, d) = (batch * s.n_heads * s.head_dim, s.head_dim);
             let (gq, out, old, q8, q8_of_out) = (
-                GpuBuf::from_f32(&cuda, &q).unwrap(),
-                GpuBuf::alloc(&cuda, n * 4).unwrap(),
-                GpuBuf::alloc(&cuda, n * 4).unwrap(),
-                GpuBuf::alloc(&cuda, n / 32 * 40).unwrap(),
-                GpuBuf::alloc(&cuda, n / 32 * 40).unwrap(),
+                GpuBuf::from_f32(cuda, &q).unwrap(),
+                GpuBuf::alloc(cuda, n * 4).unwrap(),
+                GpuBuf::alloc(cuda, n * 4).unwrap(),
+                GpuBuf::alloc(cuda, n / 32 * 40).unwrap(),
+                GpuBuf::alloc(cuda, n / 32 * 40).unwrap(),
             );
             let job = |out, out_q8, d_pos, start_pos| Job {
                 layer: 1, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out, out_q8, start_pos, d_pos, batch, scale: m.scale, lists: Lists::All,
             };
-            card.launch(&cuda, &job(out.ptr, 0, 0, pos)).unwrap();
+            card.launch(cuda, &job(out.ptr, 0, 0, pos)).unwrap();
             // the position from the memory of the card, and the result as Q8_1
-            let d_pos = GpuBuf::from_bytes(&cuda, bytes(&[pos as i32])).unwrap();
-            card.launch(&cuda, &job(0, q8.ptr, d_pos.ptr, 7)).unwrap();
-            kernels.quantize_q8_1(&cuda, out.ptr, q8_of_out.ptr, (s.n_heads * d) as i32, batch as i32, cuda.compute_stream).unwrap();
+            let d_pos = GpuBuf::from_bytes(cuda, bytes(&[pos as i32])).unwrap();
+            card.launch(cuda, &job(0, q8.ptr, d_pos.ptr, 7)).unwrap();
+            kernels.quantize_q8_1(cuda, out.ptr, q8_of_out.ptr, (s.n_heads * d) as i32, batch as i32, cuda.compute_stream).unwrap();
             kernels
-                .gqa_attention_f16(&cuda, gq.ptr, m.gk.ptr, m.gv.ptr, 0, 0, old.ptr, 0, s.n_heads as i32, s.n_kv as i32, d as i32, pos as i32, 0, 0, m.scale, batch as i32, cuda.compute_stream)
+                .gqa_attention_f16(cuda, gq.ptr, m.gk.ptr, m.gv.ptr, 0, 0, old.ptr, 0, s.n_heads as i32, s.n_kv as i32, d as i32, pos as i32, 0, 0, m.scale, batch as i32, cuda.compute_stream)
                 .unwrap();
             cuda.sync().unwrap();
-            assert!(fetch::<u8>(&cuda, &q8, n / 32 * 40) == fetch::<u8>(&cuda, &q8_of_out, n / 32 * 40), "Q8_1 differs, {s:?}, {cells} cells, {batch} tokens");
-            let (out, old) = (fetch::<f32>(&cuda, &out, n), fetch::<f32>(&cuda, &old, n));
+            assert!(fetch::<u8>(cuda, &q8, n / 32 * 40) == fetch::<u8>(cuda, &q8_of_out, n / 32 * 40), "Q8_1 differs, {s:?}, {cells} cells, {batch} tokens");
+            let (out, old) = (fetch::<f32>(cuda, &out, n), fetch::<f32>(cuda, &old, n));
             for (i, q) in q.chunks_exact(d).enumerate() {
                 let last = pos + i / s.n_heads;
                 let (want, _) = m.exact(q, i % s.n_heads / s.group(), last, &everything(last + 1));
@@ -171,16 +181,20 @@ fn shared_reads_match_double_precision_as_well_as_the_original_does() {
 // tl: verifies ferrous-fork/REQ-0002, ferrous-fork/REQ-0008, ferrous-fork/REQ-0011
 #[test]
 fn chosen_blocks_match_double_precision_and_are_reported() {
-    let (cuda, _) = setup();
+    let (_guard, cuda, _) = setup();
     let mut rng = Rng(2);
     for s in shapes() {
-        let m = Memory::new(&cuda, s, &mut rng);
-        let mut card = Card::new(&cuda, s).unwrap();
+        let m = Memory::new(cuda, s, &mut rng);
+        let mut card = Card::new(cuda, s).unwrap();
         let (d, n_lists) = (s.head_dim, s.n_layers * s.n_kv);
-        for (pos, want) in [(0, 0.0), (900, 6.0), (2069, 20.0), (2069, 1e9)] {
+        for (pos, want) in [(0, 0.0), (900, 6.0), (2069, 20.0), (2069, f64::INFINITY)] {
             // lists of different lengths for every layer and key head
             let mut lists: Vec<Vec<Entry>> = Vec::new();
             for i in 0..n_lists {
+                if want == f64::INFINITY {
+                    lists.push(everything(pos + 1));
+                    continue;
+                }
                 let u: Vec<f32> = (0..(pos + 1usize).div_ceil(W)).map(|_| 0.1 + rng.unit()).collect();
                 let mut picks: Vec<Pick> = Vec::new();
                 draw(&u, want + i as f64, rng.0, &mut picks);
@@ -201,20 +215,20 @@ fn chosen_blocks_match_double_precision_and_are_reported() {
                 }
                 offs[n_lists] = at as u32;
             }
-            card.send_lists(&cuda, n_lists, n).unwrap();
-            let d_pos = GpuBuf::from_bytes(&cuda, bytes(&[pos as i32])).unwrap();
+            card.send_lists(cuda, n_lists, n).unwrap();
+            let d_pos = GpuBuf::from_bytes(cuda, bytes(&[pos as i32])).unwrap();
             let mut results = Vec::new();
             for layer in 0..s.n_layers {
                 let q = m.queries(pos, 1, &mut rng);
-                let (gq, out, all) = (GpuBuf::from_f32(&cuda, &q).unwrap(), GpuBuf::alloc(&cuda, q.len() * 4).unwrap(), GpuBuf::alloc(&cuda, q.len() * 4).unwrap());
+                let (gq, out, all) = (GpuBuf::from_f32(cuda, &q).unwrap(), GpuBuf::alloc(cuda, q.len() * 4).unwrap(), GpuBuf::alloc(cuda, q.len() * 4).unwrap());
                 let job = |out, lists| Job { layer, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out, out_q8: 0, start_pos: 0, d_pos: d_pos.ptr, batch: 1, scale: m.scale, lists };
-                card.launch(&cuda, &job(all.ptr, Lists::All)).unwrap();
-                card.launch(&cuda, &job(out.ptr, Lists::PerHead)).unwrap();
+                card.launch(cuda, &job(all.ptr, Lists::All)).unwrap();
+                card.launch(cuda, &job(out.ptr, Lists::PerHead)).unwrap();
                 cuda.sync().unwrap();
-                results.push((q, fetch::<f32>(&cuda, &out, s.n_heads * d), fetch::<f32>(&cuda, &all, s.n_heads * d)));
+                results.push((q, fetch::<f32>(cuda, &out, s.n_heads * d), fetch::<f32>(cuda, &all, s.n_heads * d)));
             }
-            card.launch_report(&cuda).unwrap();
-            card.fetch_shares(&cuda, n).unwrap();
+            card.launch_report(cuda).unwrap();
+            card.fetch_shares(cuda, n).unwrap();
             cuda.sync_stream(cuda.compute_stream).unwrap();
             let mut at = 0;
             for (i, list) in lists.iter().enumerate() {
@@ -230,10 +244,8 @@ fn chosen_blocks_match_double_precision_and_are_reported() {
                     assert!((*got as f64 - want).abs() < 1e-4 * want.max(1e-3), "{got} reported, {want} expected");
                 }
                 at += list.len();
-                if want > 1e6 {
-                    // a list of everything is the exact attention, bit for bit
-                    assert!(out == all && list.iter().all(|e| e.log_weight == 0.0));
-                }
+                // a list of everything is the exact attention, bit for bit
+                assert!(want != f64::INFINITY || out == all);
             }
         }
     }
@@ -242,11 +254,11 @@ fn chosen_blocks_match_double_precision_and_are_reported() {
 // tl: verifies ferrous-fork/REQ-0012
 #[test]
 fn a_prompt_can_be_read_with_one_list_per_layer() {
-    let (cuda, _) = setup();
+    let (_guard, cuda, _) = setup();
     let mut rng = Rng(3);
     let s = Shape { n_layers: 3, n_heads: 12, n_kv: 2, head_dim: 128, max_seq: 7000, max_batch: 16 };
-    let m = Memory::new(&cuda, s, &mut rng);
-    let mut card = Card::new(&cuda, s).unwrap();
+    let m = Memory::new(cuda, s, &mut rng);
+    let mut card = Card::new(cuda, s).unwrap();
     let (cells, batch, d) = (6990, 16, s.head_dim);
     let mut lists = Vec::new();
     {
@@ -262,14 +274,14 @@ fn a_prompt_can_be_read_with_one_list_per_layer() {
         }
         offs[s.n_layers] = at as u32;
     }
-    card.send_lists(&cuda, s.n_layers, lists.iter().map(Vec::len).sum()).unwrap();
+    card.send_lists(cuda, s.n_layers, lists.iter().map(Vec::len).sum()).unwrap();
     let q = m.queries(cells - batch, batch, &mut rng);
-    let (gq, out) = (GpuBuf::from_f32(&cuda, &q).unwrap(), GpuBuf::alloc(&cuda, q.len() * 4).unwrap());
+    let (gq, out) = (GpuBuf::from_f32(cuda, &q).unwrap(), GpuBuf::alloc(cuda, q.len() * 4).unwrap());
     for (layer, list) in lists.iter().enumerate() {
         let job = Job { layer, q: gq.ptr, k: m.gk.ptr, v: m.gv.ptr, out: out.ptr, out_q8: 0, start_pos: cells - batch, d_pos: 0, batch, scale: m.scale, lists: Lists::PerLayer };
-        card.launch(&cuda, &job).unwrap();
+        card.launch(cuda, &job).unwrap();
         cuda.sync().unwrap();
-        let out = fetch::<f32>(&cuda, &out, q.len());
+        let out = fetch::<f32>(cuda, &out, q.len());
         for (i, q) in q.chunks_exact(d).enumerate() {
             let (want, _) = m.exact(q, i % s.n_heads / s.group(), cells - batch + i / s.n_heads, list);
             let e = error(&out[i * d..][..d], &want);

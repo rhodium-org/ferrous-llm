@@ -4,6 +4,7 @@
 //! `model.rs` only has hooks: `begin` before a pass through the layers, `launch` where a layer's attention is launched, `end` after the last layer,
 //! and `forget` where the conversation goes back.
 
+pub mod bench;
 pub mod blocks;
 pub mod card;
 pub mod read;

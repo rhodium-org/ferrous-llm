@@ -382,6 +382,9 @@ fn run_main() -> Result<(), String> {
     if args.first().is_some_and(|c| c == "longchat") {
         return longchat::run(&args[1..]);
     }
+    if args.first().is_some_and(|c| c == "attnbench") {
+        return attn::bench::run(&args[1..]);
+    }
     let cli = parse_args()?;
     if cli.cmd == "info" {
         return cmd_info(&cli.model);
