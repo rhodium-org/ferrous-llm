@@ -9,6 +9,7 @@
 //!                                                             first way, when both follow the reply of the first way
 //!   text WAY CHAT "..."                                       with --text: the reply as a string in JSON, without the token that ends it
 //!   at WAY CHAT TOKENS ROUND MS                               with --at: the time per token when only so much was read
+//!   batch WAY CHAT TOKENS ROUND MS SIZE                       with --batches: the time to read the last SIZE tokens up to there, as part of a prompt
 //!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`
 //! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +. far1024+max16
 //! (--read-limit 16) lets no drawn block count more than 16 times. original: on the processor, the loops of the original engine; there normal has shared
@@ -27,7 +28,7 @@ use crate::profiler::RunStats;
 
 const USAGE: &str = "usage: ferrous-llm longchat --model FILE --chats FILE [--ways normal,...] [--read WAY] [--max-tokens 100] [--rounds 1]
   [--at 1000,6000] [--first 0] [--step 1] [--ctx N] [--max-batch 16] [--threads N] [--vram-mb N] [--cpu-only] [--text] [--attn-alone]
-  [--backend cuda|cpu] [--rest SECONDS]";
+  [--backend cuda|cpu] [--rest SECONDS] [--batches 3]";
 
 struct Args {
     model: String,
@@ -45,6 +46,8 @@ struct Args {
     no_card: bool,
     /// a pause before each way, for a laptop that slows down when it is hot
     rest: usize,
+    /// how often a batch of the prompt is read again in every way at the lengths of `at`, and at the end
+    batches: usize,
     load: LoadOptions,
 }
 
@@ -63,6 +66,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         alone: false,
         no_card: false,
         rest: 0,
+        batches: 0,
         load: LoadOptions { max_ctx: 0, ..Default::default() },
     };
     let mut it = args.iter();
@@ -89,6 +93,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     "--threads" => a.load.cpu_threads = n()?,
                     "--vram-mb" => a.load.vram_budget_mb = n()?,
                     "--rest" => a.rest = n()?,
+                    "--batches" => a.batches = n()?,
                     "--backend" if v == "cpu" || v == "cuda" => {
                         a.no_card = v == "cpu";
                         a.load.force_cpu_only |= a.no_card;
@@ -164,6 +169,19 @@ fn answer(model: &mut LlmModel, pos: usize, last: u32, n: usize, path: Option<&[
     Ok(r)
 }
 
+/// Reads the last batch before `pos` again and again as a part of a longer prompt, ms for the batch.
+fn read_again(model: &mut LlmModel, chat: &[u32], pos: usize, batch: usize, times: usize) -> Result<f64, String> {
+    let mut ms = Vec::new();
+    for _ in 0..times {
+        model.rollback_kv(pos - batch);
+        model.attn.follows(usize::MAX / 2);
+        let t = Instant::now();
+        model.forward_tokens(&chat[pos - batch..pos], false, false, &mut RunStats::default())?;
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    Ok(median(&ms))
+}
+
 /// The original attention of all layers on the card and nothing else, ms. The time does not depend on what the queries are.
 fn attention_alone(model: &LlmModel, pos: usize, batch: usize) -> Result<f64, String> {
     let (c, s, cuda) = (&model.cfg, &model.scratch, &model.cuda);
@@ -237,6 +255,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         switch(&mut model, way)?;
                         let r = answer(&mut model, pos, chat[pos], a.n_gen, None)?;
                         say(format!("at {way} {ic} {pos} {round} {:.2}", median(&r.ms)));
+                        if a.batches > 0 && pos >= batch {
+                            say(format!("batch {way} {ic} {pos} {round} {:.1} {batch}", read_again(&mut model, chat, pos, batch, a.batches)?));
+                        }
                     }
                 }
                 switch(&mut model, &a.read)?;
@@ -270,6 +291,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     let along = answer(&mut model, n, chat[n], a.n_gen, Some(&first))?;
                     along.tokens.iter().zip(&first).filter(|(x, y)| x == y).count()
                 };
+                if a.batches > 0 && n >= batch {
+                    say(format!("batch {way} {ic} {n} {round} {:.1} {batch}", read_again(&mut model, chat, n, batch, a.batches)?));
+                }
                 let ids: Vec<String> = own.tokens.iter().map(u32::to_string).collect();
                 say(format!("{way} {ic} {} {:.2} {same} {} | {}", n + 1, median(&own.ms), first.len(), ids.join(" ")));
                 if a.text && round == 1 {
