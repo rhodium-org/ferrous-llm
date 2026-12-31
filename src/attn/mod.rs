@@ -395,9 +395,12 @@ impl LlmModel {
         self.attn.place = places.into_iter().map(|p| p.unwrap_or(Place::Original)).collect();
         self.attn.n_kv = n_kv;
         self.attn.lists = (0..c.n_layers * n_kv).map(|_| List::default()).collect();
-        if self.attn.place.contains(&Place::Card) {
+        let count = |x: Place| self.attn.place.iter().filter(|&&p| p == x).count();
+        let (card, processor, t) = (count(Place::Card), count(Place::Processor), Instant::now());
+        if card > 0 {
             self.attn.card = Some(Card::new(&self.cuda, shape)?);
         }
+        eprintln!("[attn] Long chats are read in another way in {card} layers on the card and {processor} on the processor, kernels ready in {:.2} s", t.elapsed().as_secs_f64());
         Ok(())
     }
 }

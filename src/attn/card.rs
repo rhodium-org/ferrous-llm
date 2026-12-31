@@ -91,6 +91,19 @@ pub struct Card {
     h_shares: PinnedBuf,
 }
 
+/// The text of the kernels with the wanted ones only. For the first start the driver has to translate them, which takes seconds for all shapes of models,
+/// and a model needs those for its own.
+fn only(ptx: &str, wanted: &[&str]) -> String {
+    const ENTRY: &str = "\n.visible .entry ";
+    let mut kernels = ptx.split(ENTRY);
+    let mut text = kernels.next().unwrap_or_default().to_string();
+    for k in kernels.filter(|k| wanted.iter().any(|w| k.strip_prefix(w).is_some_and(|k| k.starts_with('(')))) {
+        text.push_str(ENTRY);
+        text.push_str(k);
+    }
+    text
+}
+
 macro_rules! args {
     ($($x:expr),* $(,)?) => { [$(&$x as *const _ as *mut c_void),*] };
 }
@@ -100,20 +113,22 @@ impl Card {
         if let Some(why) = shape.refused() {
             return Err(format!("no kernels for shared reads: {why}"));
         }
-        let mut text = PTX.to_vec();
-        text.push(0);
-        let module = ctx.load_ptx(&text)?;
-        let units = (ctx.sm_count.max(1)) as usize;
-        let (heads, group) = (shape.n_heads, shape.group());
+        let group = shape.group();
+        let (token, text) = (format!("attn_shared_token_g{group}_d{}", shape.head_dim), format!("attn_shared_text_g{group}_d{}", shape.head_dim));
+        let (merge, report) = ("attn_shared_merge", "attn_shared_report");
+        let mut ptx = only(&String::from_utf8_lossy(PTX), &[&token, &text, merge, report]);
+        ptx.push('\0');
+        let module = ctx.load_ptx(ptx.as_bytes())?;
+        let (units, heads) = (ctx.sm_count.max(1) as usize, shape.n_heads);
         // parts of all tokens of a batch
         let parts = (1..=shape.max_batch.max(1)).map(|b| b * Self::cut(units, shape.n_kv, b)).max().unwrap_or(1);
         let lists = shape.n_layers * shape.n_kv;
         let entries = lists * (shape.max_seq / W + 2);
         Ok(Self {
-            fn_token: ctx.get_fn(module, &format!("attn_shared_token_g{group}_d{}", shape.head_dim))?,
-            fn_text: ctx.get_fn(module, &format!("attn_shared_text_g{group}_d{}", shape.head_dim))?,
-            fn_merge: ctx.get_fn(module, "attn_shared_merge")?,
-            fn_report: ctx.get_fn(module, "attn_shared_report")?,
+            fn_token: ctx.get_fn(module, &token)?,
+            fn_text: ctx.get_fn(module, &text)?,
+            fn_merge: ctx.get_fn(module, merge)?,
+            fn_report: ctx.get_fn(module, report)?,
             _module: module,
             shape,
             units,
@@ -215,5 +230,23 @@ impl Card {
 
     pub fn shares(&self) -> &[f32] {
         self.h_shares.as_f32_slice()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // tl: verifies ferrous-fork/REQ-0004
+    #[test]
+    fn the_driver_gets_the_kernels_of_one_shape() {
+        let all = std::str::from_utf8(PTX).unwrap();
+        assert_eq!(all.matches(".entry").count(), 34);
+        for (g, d) in [(1, 64), (6, 128), (8, 128)] {
+            let names = [format!("attn_shared_token_g{g}_d{d}"), format!("attn_shared_text_g{g}_d{d}"), "attn_shared_merge".into(), "attn_shared_report".into()];
+            let some = only(all, &names.each_ref().map(String::as_str));
+            assert!(some.matches(".entry").count() == 4 && names.iter().all(|n| some.contains(&format!(".entry {n}("))));
+            assert!(some.starts_with(&all[..all.find(".entry").unwrap() - 10]) && some.matches('{').count() == some.matches('}').count());
+        }
     }
 }
