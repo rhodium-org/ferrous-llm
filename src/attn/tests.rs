@@ -348,7 +348,7 @@ mod model {
             Self::text(&mut self.meta, x);
         }
 
-        /// dims as in the file, the length of a row first. Rows of more than one line as Q8_0, everything else as numbers
+        /// dims as in the file, the length of a row first. More than one row as Q8_0, everything else as numbers
         fn tensor(&mut self, name: &str, dims: &[usize], x: &[f32]) {
             assert_eq!(x.len(), dims.iter().product::<usize>());
             Self::text(&mut self.infos, name);
@@ -383,12 +383,20 @@ mod model {
         }
     }
 
-    /// Gemma 3 has sliding windows in five of six layers.
+    const EXPERTS: usize = 8;
+
+    /// Gemma 3 has sliding windows in five of six layers, Qwen3-MoE has experts.
     fn write_model(path: &std::path::Path, arch: &str, layers: usize) {
         let (mut g, mut rng) = (Gguf::default(), Rng(11));
         g.string("general.architecture", arch);
         for (k, x) in [("block_count", layers), ("embedding_length", DIM), ("feed_forward_length", FFN), ("attention.head_count", HEADS), ("attention.head_count_kv", KV), ("attention.key_length", HEAD_DIM), ("context_length", 32768), ("attention.sliding_window", 64)] {
             g.number(&format!("{arch}.{k}"), x);
+        }
+        let moe = arch == "qwen3moe";
+        if moe {
+            g.number("qwen3moe.expert_count", EXPERTS);
+            g.number("qwen3moe.expert_used_count", 2);
+            g.number("qwen3moe.expert_feed_forward_length", DIM);
         }
         g.float(&format!("{arch}.attention.layer_norm_rms_epsilon"), 1e-6);
         g.float(&format!("{arch}.rope.freq_base"), 10000.0);
@@ -409,14 +417,23 @@ mod model {
             t("attn_k", &[DIM, KV * HEAD_DIM], random(DIM * KV * HEAD_DIM, 1.8 * small));
             t("attn_v", &[DIM, KV * HEAD_DIM], random(DIM * KV * HEAD_DIM, 2.0 * small));
             t("attn_output", &[HEADS * HEAD_DIM, DIM], random(DIM * HEADS * HEAD_DIM, 2.0 * small));
-            t("ffn_gate", &[DIM, FFN], random(DIM * FFN, small));
-            t("ffn_up", &[DIM, FFN], random(DIM * FFN, small));
-            t("ffn_down", &[FFN, DIM], random(DIM * FFN, small));
+            if moe {
+                t("ffn_gate_inp", &[DIM, EXPERTS], random(DIM * EXPERTS, small));
+                t("ffn_gate_exps", &[DIM, DIM, EXPERTS], random(DIM * DIM * EXPERTS, small));
+                t("ffn_up_exps", &[DIM, DIM, EXPERTS], random(DIM * DIM * EXPERTS, small));
+                t("ffn_down_exps", &[DIM, DIM, EXPERTS], random(DIM * DIM * EXPERTS, small));
+            } else {
+                t("ffn_gate", &[DIM, FFN], random(DIM * FFN, small));
+                t("ffn_up", &[DIM, FFN], random(DIM * FFN, small));
+                t("ffn_down", &[FFN, DIM], random(DIM * FFN, small));
+            }
             t("attn_norm", &[DIM], ones(DIM));
             t("ffn_norm", &[DIM], ones(DIM));
             if arch == "gemma3" {
                 t("post_attention_norm", &[DIM], ones(DIM));
                 t("post_ffw_norm", &[DIM], ones(DIM));
+            }
+            if arch != "qwen2" {
                 t("attn_q_norm", &[HEAD_DIM], ones(HEAD_DIM));
                 t("attn_k_norm", &[HEAD_DIM], ones(HEAD_DIM));
             }
@@ -534,6 +551,40 @@ mod model {
         assert!(m.gpu_layer_count == LAYERS);
         check_replies(&mut m, false);
         check_reading(&mut m);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0002, ferrous-fork/REQ-0009, ferrous-fork/REQ-0010
+    #[test]
+    fn a_model_with_experts() {
+        let (_guard, cuda, kernels) = super::setup();
+        let mut m = load(cuda, kernels, "qwen3moe", LAYERS, LoadOptions { ram_cache_mb: 64, ..Default::default() });
+        assert!(m.cfg.n_experts == EXPERTS);
+        check_replies(&mut m, false);
+        check_reading(&mut m);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0002, ferrous-fork/REQ-0009
+    #[test]
+    fn several_guesses_at_once_read_everything() {
+        let (_guard, cuda, kernels) = super::setup();
+        let mut m = load(cuda, kernels, "qwen2", LAYERS, LoadOptions::default());
+        let (prompt, more) = (text(1200), text(1206)[1200..].to_vec());
+        let mut rows = Vec::new();
+        for name in ["normal", "shared+b0.25+far1024"] {
+            way(&mut m, name);
+            read(&mut m, &prompt);
+            let mut stats = RunStats::default();
+            // two tokens one by one, then a batch of guesses as in speculative decoding, then one more
+            reply(&mut m, &more[..2]);
+            let full = m.attn.stats.full;
+            m.rollback_kv(1200);
+            assert!(m.forward_tokens(&more[..5], true, false, &mut stats).unwrap().1 == 5);
+            rows.push((0..5).map(|i| m.logits_row(i).to_vec()).collect::<Vec<_>>());
+            reply(&mut m, &more[5..]);
+            assert!(m.attn.stats.full == if name == "normal" { 0 } else { full + 1 });
+        }
+        let worst = rows[0].iter().zip(&rows[1]).map(|(a, b)| error(b, a)).fold(0.0, f64::max);
+        assert!(worst > 0.0 && worst < 0.1, "assert: the output changes by {worst:.1e}");
     }
 
     // tl: verifies ferrous-fork/REQ-0002, ferrous-fork/REQ-0005, ferrous-fork/REQ-0014

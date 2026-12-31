@@ -170,13 +170,12 @@ impl Attention {
             };
         } else {
             self.forget();
-            if !is_reply {
-                self.stats.batches += 1;
-                self.pass = match self.opts.read_far {
-                    Some(far) if read::applies(far, pos + batch, batch, !more_follows) => self.choose_for_batch(ctx, far, pos, batch)?,
-                    _ => all,
-                };
-            }
+            self.stats.batches += 1;
+            self.pass = match self.opts.read_far {
+                // the batches of speculative decoding ask for output
+                Some(far) if !is_reply && read::applies(far, pos + batch, batch, !more_follows) => self.choose_for_batch(ctx, far, pos, batch)?,
+                _ => all,
+            };
         }
         self.stats.shared += (self.pass == Some(Lists::All)) as usize;
         Ok(())
@@ -377,13 +376,14 @@ impl LlmModel {
         let n_kv = c.kv_heads_per_layer.iter().copied().find(|&n| n > 0).unwrap_or(1);
         let shape = Shape { n_layers: c.n_layers, n_heads: c.n_heads, n_kv, head_dim: c.head_dim, max_seq: self.kv.max_seq, max_batch: self.scratch.max_batch };
         // what keeps a layer from being read in another way, and otherwise where it is
+        const NONE: &str = "no attention there";
         let place = |l: usize, layer: &LayerStorage| -> Result<Place, &'static str> {
             let (gpu, window, sinks, attention) = match layer {
                 LayerStorage::Gpu(g) => (true, g.is_sliding_window, g.attn_sinks.is_some(), g.has_attn),
                 LayerStorage::CpuTiered(m) => (m.boundary_gpu.is_some(), m.is_sliding_window, false, true),
             };
             match shape.refused() {
-                _ if !attention => Err("no attention there"),
+                _ if !attention => Err(NONE),
                 _ if c.attn_logit_softcap > 0.0 => Err("the scores are capped"),
                 _ if window => Err("sliding window"),
                 _ if sinks => Err("attention sinks"),
@@ -395,9 +395,9 @@ impl LlmModel {
             }
         };
         let places: Vec<_> = self.layers.iter().enumerate().map(|(l, x)| place(l, x)).collect();
-        if let Some((l, why)) = places.iter().enumerate().find_map(|(l, p)| p.err().map(|w| (l, w))) {
-            let n = places.iter().filter(|p| p.is_err()).count();
-            eprintln!("[attn] {n} of {} layers keep the normal attention, the first is layer {l}: {why}", c.n_layers);
+        let kept: Vec<_> = places.iter().enumerate().filter_map(|(l, p)| p.err().filter(|&w| w != NONE).map(|w| (l, w))).collect();
+        if let Some((l, why)) = kept.first() {
+            eprintln!("[attn] {} of {} layers keep the normal attention, the first is layer {l}: {why}", kept.len(), c.n_layers);
         }
         self.attn.place = places.into_iter().map(|p| p.unwrap_or(Place::Original)).collect();
         self.attn.n_kv = n_kv;
