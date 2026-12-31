@@ -7,6 +7,7 @@
 //!   attn TOKENS ms of the attention of all layers on the card, alone: for one new token, for a batch of a prompt
 //!   WAY CHAT TOKENS MS SAME N | token ids of the reply        MS: median per token. SAME: how often of N times the next word is the one of the
 //!                                                             first way, when both follow the reply of the first way
+//!   text WAY CHAT "..."                                       with --text: the reply as a string in JSON, without the token that ends it
 //!   at WAY CHAT TOKENS ROUND MS                               with --at: the time per token when only so much was read
 //!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`
 //! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +
@@ -111,6 +112,19 @@ pub fn median(v: &[f64]) -> f64 {
     let mut v = v.to_vec();
     v.sort_by(f64::total_cmp);
     if v.is_empty() { 0.0 } else { v[v.len() / 2] }
+}
+
+/// as a string in JSON
+fn quoted(s: &str) -> String {
+    let mut q = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => q.extend(['\\', c]),
+            c if (c as u32) < 32 => q.push_str(&format!("\\u{:04x}", c as u32)),
+            c => q.push(c),
+        }
+    }
+    q + "\""
 }
 
 struct Reply {
@@ -245,7 +259,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let ids: Vec<String> = own.tokens.iter().map(u32::to_string).collect();
                 say(format!("{way} {ic} {} {:.2} {same} {} | {}", n + 1, median(&own.ms), first.len(), ids.join(" ")));
                 if a.text && round == 1 {
-                    say(format!("text {way} {ic} {:?}", model.tokenizer.decode(&own.tokens)));
+                    let words = own.tokens.strip_suffix(own.tokens.last().filter(|t| model.tokenizer.is_stop(**t)).map_or(&[][..], std::slice::from_ref));
+                    say(format!("text {way} {ic} {}", quoted(&model.tokenizer.decode(words.unwrap_or(&own.tokens)))));
                 }
             }
         }
