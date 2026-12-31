@@ -7,6 +7,7 @@
 pub mod bench;
 pub mod blocks;
 pub mod card;
+pub mod cpu;
 pub mod read;
 #[cfg(test)]
 mod tests;

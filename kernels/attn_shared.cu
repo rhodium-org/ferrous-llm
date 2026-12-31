@@ -4,7 +4,7 @@
 // The past is a list of blocks of 32 tokens: all of them, or those that were chosen. The list is cut into strands. One warp works through one strand,
 // for one token and the G query heads of one key head, and ends with a partial softmax: the largest score, the sum of the weights, and the weighted
 // sum of the values. For one new token every warp of a thread block has a strand of its own, and the block puts them together before it leaves its
-// part. For the tokens of a prompt the warps of a block take one token each and walk over the same rows, which then come from the cache.
+// part. For the tokens of a prompt the warps of a block take one token each and work through the same strand; they fetch its rows together.
 // `attn_shared_merge` puts the parts of a head together.
 #include "common.cuh"
 
@@ -37,6 +37,14 @@ template <> struct load_row<4> {
     }
 };
 
+template <int R> struct copy_row;
+template <> struct copy_row<2> {
+    static __device__ __forceinline__ void run(const __half* p, __half* to) { *(uint32_t*)to = *(const uint32_t*)p; }
+};
+template <> struct copy_row<4> {
+    static __device__ __forceinline__ void run(const __half* p, __half* to) { *(uint2*)to = *(const uint2*)p; }
+};
+
 // Sums over the lanes of a warp for N heads at once: at every stage two lanes exchange half of what they hold, and each keeps half of the heads.
 // At the end lane h holds the sum of head h, for h < N. For 8 heads that takes 9 exchanges instead of 40.
 template <int N, int BIT> struct sum_heads {
@@ -58,7 +66,8 @@ template <int N> struct sum_heads<N, 32> {
     static __device__ __forceinline__ float run(float* d, int) { return d[0]; }
 };
 
-template <int G, int R>
+// TEXT: the tokens of a prompt, otherwise one new token
+template <int G, int R, bool TEXT>
 __device__ __forceinline__ void attn_shared_part(
     const float* __restrict__ Q,            // [batch, n_kv * G, head_dim]
     const __half* __restrict__ K,           // [max_seq, n_kv, head_dim]
@@ -72,32 +81,35 @@ __device__ __forceinline__ void attn_shared_part(
     int start_pos,
     const int* __restrict__ d_pos,
     int batch,
-    int by_token,                           // 0: the warps of a block are strands of one token, 1: they are tokens
     int list,                               // number of the list of the first key head
     int lists_per_head,                     // 1: every key head has its own, 0: all heads use the same
     float scale
 ) {
     const int HD = 32 * R;
-    // [warp][row][query head], at the end room for what four warps hand over: largest score, sum and weighted sums of every head
-    __shared__ float __align__(16) s_all[8][ROWS][8];
-    __shared__ float s_over[4][G][2 + 32 * R];
+    __shared__ float __align__(16) s_all[8][ROWS][8]; // [warp][row][query head] scores, then weights
+    // for a prompt the keys and values of a block, for a new token what four warps hand over: largest score, sum and weighted sums of every head
+    const int MORE = TEXT ? ROWS * HD : 4 * G * (2 + HD);
+    __shared__ float __align__(16) s_more[MORE];
 
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5, warps = blockDim.x >> 5;
     const int kh = blockIdx.y;
-    const int token = by_token ? blockIdx.z * warps + warp : 0;
-    const int strand = by_token ? blockIdx.x : blockIdx.x * warps + warp;
-    const int strands = by_token ? gridDim.x : gridDim.x * warps;
-    if (token >= batch) return;
+    const int token = TEXT ? blockIdx.z * warps + warp : 0;
+    const int strand = TEXT ? blockIdx.x : blockIdx.x * warps + warp;
+    const int strands = TEXT ? gridDim.x : gridDim.x * warps;
+    if (!TEXT && batch != 1) return;
 
     const int base = (d_pos != nullptr) ? d_pos[0] : start_pos;
-    const int last = base + token; // the newest token this one sees, itself
+    const int last = base + token;         // the newest token this one sees, itself
+    const int newest = base + batch - 1;   // the newest row there is
     const int li = list + kh * lists_per_head;
     const int from = (offs != nullptr) ? (int)offs[li] : 0;
-    const int blocks = (offs != nullptr) ? (int)offs[li + 1] - from : (base + batch - 1) / ROWS + 1;
+    const int blocks = (offs != nullptr) ? (int)offs[li + 1] - from : newest / ROWS + 1;
     const int i0 = (int)((long long)blocks * strand / strands), i1 = (int)((long long)blocks * (strand + 1) / strands);
 
     float q[G][R], o[G][R], m[G], l[G];
-    const float* q_ptr = Q + ((size_t)token * n_kv + kh) * G * HD + lane * R;
+    // a warp without a token helps to fetch and does nothing else
+    const bool idle = token >= batch;
+    const float* q_ptr = Q + ((size_t)(idle ? 0 : token) * n_kv + kh) * G * HD + lane * R;
     #pragma unroll
     for (int g = 0; g < G; ++g) {
         #pragma unroll
@@ -124,8 +136,23 @@ __device__ __forceinline__ void attn_shared_part(
             log_weight = e.log_weight;
         }
         const int first = block * ROWS;
+        const __half* k_row = k_ptr + (size_t)first * stride;
+        const __half* v_row = v_ptr + (size_t)first * stride;
+        const __half* k_near = (const __half*)s_more + lane * R; // [row][head_dim]
+        const __half* v_near = k_near + ROWS * HD;
+        if (TEXT) {
+            __syncthreads(); // all are done with the block before
+            #pragma unroll
+            for (int t = 0; t < ROWS / 8; ++t) {
+                const int row = t * 8 + warp;
+                const size_t at = (size_t)min(row, newest - first) * stride;
+                copy_row<R>::run(k_row + at, (__half*)k_near + row * HD);
+                copy_row<R>::run(v_row + at, (__half*)v_near + row * HD);
+            }
+            __syncthreads();
+        }
         const int rows = min(ROWS, last + 1 - first);
-        if (rows <= 0) continue; // a later token of the batch sees it
+        if (rows <= 0 || idle) continue; // a later token of the batch sees it
 
         // 1. the scores of all rows, row by row, every lane a few columns
         #pragma unroll 1
@@ -133,7 +160,8 @@ __device__ __forceinline__ void attn_shared_part(
             float x[AHEAD][R];
             #pragma unroll
             for (int u = 0; u < AHEAD; ++u) {
-                load_row<R>::run(k_ptr + (size_t)min(first + t + u, last) * stride, x[u]);
+                if (TEXT) load_row<R>::run((const __half*)s_more + lane * R + (t + u) * HD, x[u]);
+                else load_row<R>::run(k_row + (size_t)min(t + u, rows - 1) * stride, x[u]);
             }
             #pragma unroll
             for (int u = 0; u < AHEAD; ++u) {
@@ -177,7 +205,8 @@ __device__ __forceinline__ void attn_shared_part(
             float x[AHEAD][R];
             #pragma unroll
             for (int u = 0; u < AHEAD; ++u) {
-                load_row<R>::run(v_ptr + (size_t)min(first + t + u, last) * stride, x[u]);
+                if (TEXT) load_row<R>::run((const __half*)s_more + ROWS * HD + lane * R + (t + u) * HD, x[u]);
+                else load_row<R>::run(v_row + (size_t)min(t + u, rows - 1) * stride, x[u]);
             }
             #pragma unroll
             for (int u = 0; u < AHEAD; ++u) {
@@ -198,7 +227,8 @@ __device__ __forceinline__ void attn_shared_part(
         __syncwarp();
     }
 
-    if (!by_token) {
+    if (!TEXT) {
+        float(*s_over)[G][2 + 32 * R] = (float(*)[G][2 + 32 * R])s_more;
         // half of the warps hand over to the other half, until one has it all
         #pragma unroll 1
         for (int half = warps >> 1; half > 0; half >>= 1) {
@@ -231,6 +261,7 @@ __device__ __forceinline__ void attn_shared_part(
         }
         if (warp > 0) return;
     }
+    if (idle) return;
 
     const int parts = gridDim.x;
     #pragma unroll
@@ -242,18 +273,19 @@ __device__ __forceinline__ void attn_shared_part(
     }
 }
 
-// Grid: (parts, n_kv, 1) for one new token, (parts, n_kv, batch / 8) for a prompt. Block: (256, 1, 1)
-#define ATTN_SHARED_PART(G, D)                                                                                                                     \
-    extern "C" __global__ void attn_shared_part_g##G##_d##D(                                                                                       \
-        const float* Q, const __half* K, const __half* V, const uint32_t* offs, const attn_entry* entries, float2* mass, float2* meta,             \
-        float* part, int n_kv, int start_pos, const int* d_pos, int batch, int by_token, int list, int lists_per_head, float scale) {              \
-        attn_shared_part<G, D / 32>(Q, K, V, offs, entries, mass, meta, part, n_kv, start_pos, d_pos, batch, by_token, list, lists_per_head, scale); \
+// attn_shared_token: Grid: (parts, n_kv, 1), attn_shared_text: Grid: (parts, n_kv, batch / 8), Block: (256, 1, 1)
+#define ATTN_SHARED_PART(NAME, G, D, TEXT)                                                                                                    \
+    extern "C" __global__ void NAME##_g##G##_d##D(                                                                                            \
+        const float* Q, const __half* K, const __half* V, const uint32_t* offs, const attn_entry* entries, float2* mass, float2* meta,        \
+        float* part, int n_kv, int start_pos, const int* d_pos, int batch, int list, int lists_per_head, float scale) {                       \
+        attn_shared_part<G, D / 32, TEXT>(Q, K, V, offs, entries, mass, meta, part, n_kv, start_pos, d_pos, batch, list, lists_per_head, scale); \
     }
-#define ATTN_SHARED_PARTS(D) \
-    ATTN_SHARED_PART(1, D) ATTN_SHARED_PART(2, D) ATTN_SHARED_PART(3, D) ATTN_SHARED_PART(4, D) \
-    ATTN_SHARED_PART(5, D) ATTN_SHARED_PART(6, D) ATTN_SHARED_PART(7, D) ATTN_SHARED_PART(8, D)
-ATTN_SHARED_PARTS(64)
-ATTN_SHARED_PARTS(128)
+#define ATTN_SHARED_PARTS(G, D) ATTN_SHARED_PART(attn_shared_token, G, D, false) ATTN_SHARED_PART(attn_shared_text, G, D, true)
+#define ATTN_SHARED_GROUPS(D) \
+    ATTN_SHARED_PARTS(1, D) ATTN_SHARED_PARTS(2, D) ATTN_SHARED_PARTS(3, D) ATTN_SHARED_PARTS(4, D) \
+    ATTN_SHARED_PARTS(5, D) ATTN_SHARED_PARTS(6, D) ATTN_SHARED_PARTS(7, D) ATTN_SHARED_PARTS(8, D)
+ATTN_SHARED_GROUPS(64)
+ATTN_SHARED_GROUPS(128)
 
 // Puts the parts of one query head together and writes the result as `gqa_attention_f16` does, as numbers or as Q8_1.
 // Grid: (n_q, batch, 1), Block: (128, 1, 1)

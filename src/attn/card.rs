@@ -72,7 +72,8 @@ pub struct Job {
 }
 
 pub struct Card {
-    fn_part: CuFunction,
+    fn_token: CuFunction,
+    fn_text: CuFunction,
     fn_merge: CuFunction,
     fn_report: CuFunction,
     _module: CuModule,
@@ -110,7 +111,8 @@ impl Card {
         let lists = shape.n_layers * shape.n_kv;
         let entries = lists * (shape.max_seq / W + 2);
         Ok(Self {
-            fn_part: ctx.get_fn(module, &format!("attn_shared_part_g{group}_d{}", shape.head_dim))?,
+            fn_token: ctx.get_fn(module, &format!("attn_shared_token_g{group}_d{}", shape.head_dim))?,
+            fn_text: ctx.get_fn(module, &format!("attn_shared_text_g{group}_d{}", shape.head_dim))?,
             fn_merge: ctx.get_fn(module, "attn_shared_merge")?,
             fn_report: ctx.get_fn(module, "attn_shared_report")?,
             _module: module,
@@ -140,8 +142,7 @@ impl Card {
 
     /// Thread blocks per key head (and per 8 tokens of a batch), about two for every unit of the card. Each leaves one part per query head and token.
     fn cut(units: usize, n_kv: usize, batch: usize) -> usize {
-        let others = n_kv * if batch == 1 { 1 } else { batch.div_ceil(WARPS) };
-        (2 * units / others).clamp(1, MAX_PARTS)
+        (2 * units / (n_kv * batch.div_ceil(WARPS))).clamp(1, MAX_PARTS)
     }
 
     // tl: implements ferrous-fork/REQ-0004
@@ -151,7 +152,6 @@ impl Card {
             return Err(format!("shared reads: a batch of {} in layer {} was not planned for", j.batch, j.layer));
         }
         let parts = Self::cut(self.units, s.n_kv, j.batch);
-        let by_token = (j.batch > 1) as i32;
         let (offs, entries, mass) = match j.lists {
             Lists::All => (0, 0, 0),
             Lists::PerHead => (self.offs.ptr, self.entries.ptr, self.mass.ptr),
@@ -163,12 +163,12 @@ impl Card {
         let total = self.total.ptr + (j.layer * s.n_heads * 8) as u64;
         let (n_q, head_dim) = (s.n_heads as i32, s.head_dim as i32);
         ctx.launch(
-            self.fn_part,
-            (parts as u32, s.n_kv as u32, if by_token == 1 { j.batch.div_ceil(WARPS) as u32 } else { 1 }),
+            if j.batch == 1 { self.fn_token } else { self.fn_text },
+            (parts as u32, s.n_kv as u32, j.batch.div_ceil(WARPS) as u32),
             (32 * WARPS as u32, 1, 1),
             0,
             ctx.compute_stream,
-            &mut args![j.q, j.k, j.v, offs, entries, mass, self.meta.ptr, self.part.ptr, n_kv, start, j.d_pos, batch, by_token, list, per_head, j.scale],
+            &mut args![j.q, j.k, j.v, offs, entries, mass, self.meta.ptr, self.part.ptr, n_kv, start, j.d_pos, batch, list, per_head, j.scale],
         )?;
         ctx.launch(
             self.fn_merge,
