@@ -774,6 +774,16 @@ mod model {
         assert!(cuda.stream_begin_capture(cuda.compute_stream).is_err());
     }
 
+    // tl: verifies ferrous-fork/REQ-0037
+    #[test]
+    fn a_batch_that_the_processor_cannot_read_is_refused() {
+        let (cuda, kernels) = no_card();
+        let batch = |max_batch| try_load(&cuda, &kernels, "qwen2", LAYERS, KV, LoadOptions { force_cpu_only: true, max_batch, ..Default::default() });
+        assert!(batch(16).is_ok());
+        let why = batch(32).err().unwrap();
+        assert!(["--max-batch", &format!("{LAYERS} of {LAYERS} layers"), "at most 16", "not 32"].iter().all(|s| why.contains(s)), "assert: {why}");
+    }
+
     // tl: verifies ferrous-fork/REQ-0028
     #[test]
     fn without_a_card_the_last_step_is_the_same() {

@@ -1,0 +1,15 @@
+uid: TEST-0041
+type: test
+status: proposed
+title: A batch of 32 with layers on the processor
+text: 'a_batch_that_the_processor_cannot_read_is_refused: a tiny model without a
+  card and a batch of 32 gives the message, one of 16 loads.'
+normative: false
+links:
+- target: REQ-0037
+  type: verifies
+  stamp: sha256:6477fbb4fd39b7fd59ba246d92fdee001c7d0cdcc0e2f6683f3d49e312cea86a
+attrs:
+  method: automated
+  origin: ai
+key: 2572ca0e-7891-40d8-824f-97a179add94e

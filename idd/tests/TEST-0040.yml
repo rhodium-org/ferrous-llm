@@ -1,0 +1,16 @@
+uid: TEST-0040
+type: test
+status: proposed
+title: Replies with a quarter of the past in long texts, scored blind
+text: 'engines/ferrous-llm/reading.sh with the way of reading shared and the replies
+  b0.25, and judge/ in llm-sampling-study: the 16 texts of TEST-0038, on the same
+  sheets. The tally prints the decision.'
+normative: false
+links:
+- target: REQ-0036
+  type: verifies
+  stamp: sha256:aef8f205e646f267886236fa1a7f19be673e8e6b76b82c198d73980940b22701
+attrs:
+  method: manual
+  origin: ai
+key: 04571225-10b2-45b6-a6ea-f162b49b17dc

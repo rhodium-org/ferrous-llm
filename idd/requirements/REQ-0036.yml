@@ -1,0 +1,25 @@
+uid: REQ-0036
+type: requirement
+status: proposed
+title: Recommend a quarter of the past in long texts only where complete replies
+  allow it
+text: --attn-blocks 0.25 stays recommended for texts of 12000 to 30000 tokens if
+  the replies meet the two limits of REQ-0034 against replies with other rounding,
+  scored in the same way. Otherwise the page says what is lost there.
+rationale: 'The option is recommended from about 10000 tokens on, but of the 26 chats
+  that were judged only four were that long (FND-0003 in engines/ferrous-llm of llm-sampling-study).
+  Written down on 1 January 2027 before this engine had answered these texts that
+  way. Known by then from the llama.cpp fork: 46 of 64 points and 10.5 of 16 meanings,
+  where other rounding got 49 and 12 (sampling-study FND-0035).'
+normative: true
+links:
+- target: REQ-0034
+  type: derives_from
+  stamp: sha256:f5af7886511a4f1597ad3a6da0d381beef1f4f02b7c9e3d80700b1dd3fded993
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  priority: must
+  origin: ai
+key: 2ec922fc-d0fb-471e-9dd1-1fbbc531a569

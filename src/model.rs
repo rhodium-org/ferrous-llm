@@ -1127,6 +1127,11 @@ impl LlmModel {
                 }
             }
         }
+        // the loops of these layers have room for 16 tokens
+        // tl: implements ferrous-fork/REQ-0037
+        if n_cpu_dense_layers > 0 && max_batch > 16 {
+            return Err(format!("--max-batch: {n_cpu_dense_layers} of {} layers run on the processor, which reads at most 16 tokens at once, not {max_batch}", cfg.n_layers));
+        }
         let ram_after_kv = ram_budget.saturating_sub(cpu_kv_bytes);
         let need_dense_nvme = n_cpu_dense_layers > 0 && total_cpu_aligned_bytes > ram_after_kv;
         let dense_nvme_arenas = if need_dense_nvme {

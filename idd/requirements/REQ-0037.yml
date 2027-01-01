@@ -1,0 +1,20 @@
+uid: REQ-0037
+type: requirement
+status: proposed
+title: Refuse batches that the processor cannot read
+text: If a layer runs on the processor and --max-batch is above 16, the program stops
+  before it loads the layers. The message names their number, the limit and the option.
+rationale: 'The code of the original engine for these layers has room for 16 tokens
+  and ended in a panic while it read the prompt. With --backend cpu, which this fork
+  added, every layer runs there, so the option could only fail. Larger batches would
+  not help: on a card 64 tokens at once read a text of 16000 tokens no faster than
+  16.'
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+attrs:
+  priority: should
+  origin: ai
+key: e65c563e-4b31-47ab-91d8-b35f653a93e7
