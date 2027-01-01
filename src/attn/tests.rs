@@ -641,7 +641,8 @@ mod model {
         assert!(worst > 0.0 && worst < 0.1, "assert: the output changes by {worst:.1e}");
     }
 
-    /// A copy of the model makes guesses for it, so nearly all of them should be right.
+    /// A copy of the model makes guesses for it. On the processor both compute the same bits, so every guess is right. On a card several tokens at once
+    /// are rounded in another way than one, and now and then another word becomes the likeliest.
     fn check_guesses(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, force_cpu_only: bool) {
         let mut models = [5, 1].map(|decode_batch| load(cuda, kernels, "qwen2", LAYERS, LoadOptions { force_cpu_only, decode_batch, ..Default::default() }));
         let [first, second] = &mut models;
@@ -650,7 +651,13 @@ mod model {
         first.tokenizer.eot_ids.clear();
         let greedy = SamplerConfig { temperature: 0.0, top_k: 1, top_p: 1.0, repeat_penalty: 1.0, repeat_last_n: 0, seed: 1 };
         let (words, stats) = generate(first, Some(second), &text(900), 60, &mut Sampler::new(greedy), SpecMode::Draft { k: 4 }, |_, _| {}).unwrap();
-        assert!(words.len() == 60 && stats.spec_steps >= 12 && stats.spec_accepted * 10 >= stats.spec_drafted * 9, "assert: {} words, {} of {} guesses in {} steps", words.len(), stats.spec_accepted, stats.spec_drafted, stats.spec_steps);
+        let (right, guesses) = (stats.spec_accepted, stats.spec_drafted);
+        assert!(words.len() == 60 && stats.spec_steps >= 12 && if force_cpu_only { right == guesses } else { right * 2 > guesses }, "assert: {} words, {right} of {guesses} guesses in {} steps", words.len(), stats.spec_steps);
+        // both remember the same, so they answer the same: 0.24 seen when one of them had read only a part
+        let end = first.kv.pos.min(second.kv.pos);
+        let [a, b] = [first, second].map(|m| { m.rollback_kv(end); reply(m, &[7]).remove(0) });
+        let differs = error(&b, &a);
+        assert!(end > 900 && differs <= if force_cpu_only { 0.0 } else { 0.1 }, "assert: after {end} tokens the answers differ by {differs:.1e}");
         for m in models {
             let s = &m.attn.stats;
             assert!(s.shared > 60 && s.shared == s.tokens + s.batches);

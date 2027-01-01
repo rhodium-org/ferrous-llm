@@ -3,8 +3,12 @@ type: test
 status: proposed
 title: Guesses by a second model that shares reads
 text: 'a_second_model_guesses_with_shared_reads on the card and a_second_model_guesses_without_a_card:
-  a copy of a tiny model makes the guesses for it, and nearly all of them are accepted.
-  Both models share reads in every pass.'
+  a copy of a tiny model makes the guesses for it. Without a card every guess is
+  right, because both compute the same bits; on a card, where a batch is rounded
+  in another way than a single token, more than half are. Afterwards both remember
+  the same: given the same next token they answer the same, up to rounding on a card.
+  A second model that had read only a part of the past fails this. Both models share
+  reads in every pass.'
 normative: false
 links:
 - target: REQ-0030
