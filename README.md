@@ -42,7 +42,12 @@ One token of a reply on an RTX 2060 (6 GB), Qwen2.5-1.5B-Instruct Q4_K_M, everyt
 | 60000 | 380 | 10.3 | 6.5 | 5.7 |
 | 120000 | 756 | 15.8 | 8.4 | 6.9 |
 
-The model was trained for 32768 tokens, so the last two rows are about speed only. On an RTX 3090 the token after 30000 others takes 3.8 ms with
+In the first hundred tokens of a chat nothing changes: 4.89 instead of 4.87 ms after 20 tokens, 4.95 instead of 4.92 after 50. The attention alone was also
+timed in the shapes of nine common models, from 12 query heads on 2 key heads (Qwen2.5-1.5B) to 32 on 32 (Llama 2). From 300 tokens on shared reads are 2.6
+to 91 times as fast for one token; after 50 tokens they take up to 0.23 ms longer in some. They need 1.4 MiB more of the card's memory. A chat about a document
+of 6900 tokens writes 175 instead of 21 tokens per second, and its first answer starts after 15.5 instead of 25.2 seconds.
+
+The model was trained for 32768 tokens, so the last two rows of the table are about speed only. On an RTX 3090 the token after 30000 others takes 3.8 ms with
 shared reads instead of 191. A 7B model (Qwen2.5-7B-Instruct-1M Q4_K_M) on the RTX 2060 with 12000 tokens before: 94 ms, 19.6 ms, and 17.6 ms with
 a quarter read.
 
