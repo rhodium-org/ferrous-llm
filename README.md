@@ -96,7 +96,8 @@ The option pays from about 20000 tokens on, and the more the longer the text is.
 `--read-far N` chooses what to read from the middle of the text in two ways. Half of the N tokens are the places that hold the rarest words of what is
 being read, so a name that comes up again leads back to what was said about it. The others are random, the same number from every doubling of the
 distance; each counts for those that were not drawn, but at most 16 times. The last 256 tokens of a prompt, where the question usually is, see everything.
-With 4096 nothing is left out up to about 11000 tokens. A smaller N is hardly faster here and changes more replies.
+With 4096 nothing is left out up to about 11000 tokens. A smaller N is hardly faster here and changes more replies ([FND-0019],
+[FND-0023]).
 
 Replies after texts of more than 30000 tokens were not judged with this engine. In our fork of llama.cpp, with a 7B model and twelve texts of 60000 and 120000
 tokens, they held as many facts after such a reading, 211 of 241 points against 208 with other rounding, but only 38% of them said the same as the normal
@@ -108,7 +109,8 @@ reply, with other rounding 57% ([FND-0040](https://github.com/rhodium-org/llm-sa
 `--backend cpu` needs no NVIDIA driver. Every layer, the last norm, the output head and the choice of the word are computed on the processor. It works for
 dense models: tested with Qwen 2 and, as tiny random models, with Gemma 3; Llama, Qwen 3, Gemma 2 and Phi 3 take the same path. Models with experts and
 hybrids still need a card, and a message says so. On the processor shared reads give the same bits as the original loops. Where every query head has keys
-of its own there is nothing to share, and a single token takes the original loops, which are faster then.
+of its own there is nothing to share, and a single token takes the original loops, which are faster then. Where only two share, as in Qwen3-0.6B, a single
+token looks back about a tenth slower in chats of a few hundred tokens, 0.02 ms a layer at most, and faster in longer ones.
 
 ```bash
 ferrous-llm chat --backend cpu --model model.gguf --ctx 32768                       # shared reads
@@ -166,8 +168,10 @@ so in their first line. Why each part exists and how it is tested is in the grap
 [FND-0016]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0016.yml
 [FND-0017]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0017.yml
 [FND-0018]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0018.yml
+[FND-0019]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0019.yml
 [FND-0021]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0021.yml
 [FND-0022]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0022.yml
+[FND-0023]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0023.yml
 [FND-0024]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0024.yml
 
 ---
