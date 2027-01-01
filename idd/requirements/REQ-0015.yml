@@ -4,7 +4,8 @@ status: proposed
 title: Show whether a method was at work
 text: One line of the summary says in how many passes reads were shared. With an
   option that approximates, it also says how many tokens were computed with it, how
-  much of the past was read, how often everything was read, and what choosing took.
+  much of the past was read, how many blocks were chosen by words, how often everything
+  was read, and what choosing took.
 normative: true
 links:
 - target: RSK-0005

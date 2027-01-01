@@ -1,0 +1,16 @@
+uid: TEST-0036
+type: test
+status: proposed
+title: A rare word leads back to its block
+text: 'a_rare_word_leads_back_to_its_block: among 40000 common words, two rare ones
+  that come up again in the batch bring back the blocks they were in. These are read
+  once, count once and are not drawn again, and the list keeps its length.'
+normative: false
+links:
+- target: REQ-0033
+  type: verifies
+  stamp: sha256:2fe2656295813df50860c53135fcfaee5cc0cda735147f26d9ebba9346a87447
+attrs:
+  method: automated
+  origin: ai
+key: 13f884fc-622e-4212-ad56-604b16efefa0

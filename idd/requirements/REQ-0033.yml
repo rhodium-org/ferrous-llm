@@ -1,0 +1,27 @@
+uid: REQ-0033
+type: requirement
+status: proposed
+title: Lead a reader back to where its rare words were mentioned before
+text: While a long prompt is read, half of the far tokens are the blocks that hold
+  the rarest words of the batch that is read. They are read for certain, count once
+  and are the same in every layer; the random blocks are drawn from the others. The
+  words are those of the memory as it is, also after a part of the chat was taken
+  back, replaced or cleared.
+rationale: The same as llama-fork REQ-0027. Facts that need two mentions of a name
+  to be connected were lost with random blocks alone in texts of 60000 and 120000
+  tokens, and most of them came back with the words (sampling-study FND-0037 at ea10253).
+  A batch has 16 tokens here instead of 512. On recorded attention its own words
+  find more of the strongly attended places than random blocks do, and a window of
+  more words adds nothing (ferrous-llm-results FND-0014).
+normative: true
+links:
+- target: REQ-0012
+  type: derives_from
+  stamp: sha256:c5f25e243de92dbce5c4a554058ea23974758ab3f270b1428fea85eaac8aaf7e
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  priority: should
+  origin: ai
+key: 91481e50-680c-4c4f-8b79-db082e2e5c22

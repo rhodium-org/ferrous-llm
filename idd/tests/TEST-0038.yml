@@ -1,0 +1,17 @@
+uid: TEST-0038
+type: test
+status: proposed
+title: Replies after reading by words, scored blind
+text: 'engines/ferrous-llm/reading.sh and judge/ in llm-sampling-study: 16 texts
+  of 12000 to 30000 tokens, read in full, with other rounding, without far tokens,
+  at random and by words, answered with the attention of the original. The tally
+  prints the decision.'
+normative: false
+links:
+- target: REQ-0034
+  type: verifies
+  stamp: sha256:906631d70b4ad8f4138046a69faa8e1b8505100140a5966393ad294f0cec7e2f
+attrs:
+  method: manual
+  origin: ai
+key: 80167769-f2f8-4737-a12f-57491b658e4e

@@ -153,7 +153,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             entries.extend((0..blocks).filter(|&b| share >= 1.0 || b + 1 == blocks || unit() < share).map(|b| Entry { block: b as u32, log_weight: 0.0 }));
                         } else {
                             let mut l = Vec::new();
-                            read::choose(1024, f32::INFINITY, n, batch, i as u32, &mut l);
+                            read::choose(1024, f32::INFINITY, n, batch, i as u32, &[], &mut l);
                             entries.extend(l);
                         }
                     }

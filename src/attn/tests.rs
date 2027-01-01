@@ -268,7 +268,7 @@ fn a_prompt_can_be_read_with_one_list_per_layer() {
         let mut at = 0;
         for l in 0..s.n_layers {
             let mut list = Vec::new();
-            super::read::choose(1024, f32::INFINITY, cells, batch, l as u32, &mut list);
+            super::read::choose(1024, f32::INFINITY, cells, batch, l as u32, &[], &mut list);
             offs[l] = at as u32;
             entries[at..at + list.len()].copy_from_slice(&list);
             at += list.len();
@@ -567,10 +567,16 @@ mod model {
         way(m, "shared+far1024");
         // too short to gain anything: everything is read
         assert!(read(m, &long[..3000]) == short_all && m.attn.stats.batches_far == 0);
+        let random = read(m, &long);
+        assert!(!m.attn.summary().unwrap().contains("words"));
+        // what --read-far stands for: the rare words of each batch lead to half of the blocks
+        way(m, "shared+far1024+max16+words");
         let far = read(m, &long);
         let s = &m.attn.stats;
         assert!(s.batches_far > 80 && s.batches_far <= (7000 - 5120 - 256) / 16 + 1 && (s.far_read as f64) < 0.45 * s.far_all as f64, "assert: {} of {} batches read {:.2} of the past", s.batches_far, s.batches, s.far_read as f64 / s.far_all as f64);
-        assert!(far != all && read(m, &long) == far);
+        // 300 words, so each batch has some that come up in most blocks, and 16 blocks are chosen by them
+        assert!(s.by_words == 16 * s.batches_far && m.attn.summary().unwrap().ends_with(&format!("{} blocks by words", s.by_words)));
+        assert!(far != all && far != random && random != all && read(m, &long) == far);
     }
 
     // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0002, ferrous-fork/REQ-0006, ferrous-fork/REQ-0009, ferrous-fork/REQ-0010, ferrous-fork/REQ-0011, ferrous-fork/REQ-0015
@@ -687,8 +693,8 @@ mod model {
             assert!(usual == Options::named("shared").unwrap() && usual.check().is_ok());
             assert!(off == Options::named("original").unwrap() && !off.any() && off.for_guesses() == off);
         }
-        let all = given("chat --model m --attn-blocks 0.25 --read-far 1024 --read-limit 16");
-        assert!(all == Options::named("shared+b0.25+far1024+max16").unwrap() && all.for_guesses() == Options::standard());
+        let all = given("chat --model m --attn-blocks 0.25 --read-far 4096");
+        assert!(all == Options::named("shared+b0.25+far4096+max16+words").unwrap() && all.for_guesses() == Options::standard());
         for more in ["--attn-blocks 0.25", "--read-far 1024"] {
             assert!(given(&format!("chat --model m --no-attn-shared {more}")).check().is_err_and(|e| e.contains("--no-attn-shared")));
         }
@@ -828,7 +834,7 @@ mod model {
         let o = Options::named("shared+b0.25+far1024").unwrap();
         assert!(o.shared && o.blocks == Some(0.25) && o.read_far == Some(1024));
         assert!(Options::named("far1024+max16").unwrap().read_limit == Some(16.0) && !Options::named("original").unwrap().any());
-        for bad in ["b0", "b1.5", "bx", "far", "fast", "", "max16", "far1024+max0", "original+shared"] {
+        for bad in ["b0", "b1.5", "bx", "far", "fast", "", "max16", "words", "far1024+max0", "original+shared"] {
             assert!(Options::named(bad).is_err(), "{bad}");
         }
     }

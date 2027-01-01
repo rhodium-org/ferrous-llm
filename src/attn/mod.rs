@@ -11,6 +11,7 @@ pub mod cpu;
 pub mod read;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ use blocks::{KEEP, N_MIN, Pick, W, n_old};
 use card::{Card, Job, Lists, Shape};
 use cpu::CpuJob;
 use read::Entry;
+use words::Words;
 
 /// What was asked for. `default()` is the way called normal in `longchat`: on the card the kernel of the original engine, on the processor its bits.
 /// The commands start from `standard()`.
@@ -34,8 +36,10 @@ pub struct Options {
     pub blocks: Option<f32>,
     /// `--read-far N`: tokens from in between that the tokens of a long prompt see
     pub read_far: Option<usize>,
-    /// the most that a block drawn for them counts; an experiment, only for `longchat`
+    /// the most that a block drawn for them counts
     pub read_limit: Option<f32>,
+    /// half of them are chosen by the rare words of what is read
+    pub by_words: bool,
 }
 
 impl Options {
@@ -48,6 +52,12 @@ impl Options {
     /// `--attn-shared` and `--no-attn-shared`
     pub fn share(&mut self, yes: bool) {
         (self.shared, self.original) = (yes, !yes);
+    }
+
+    /// `--read-far N`. In `longchat` this is farN+max16+words, and farN alone is random with full weights, as in the first results.
+    // tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0027, ferrous-fork/REQ-0033
+    pub fn far(&mut self, n: usize) {
+        (self.read_far, self.read_limit, self.by_words) = (Some(n), Some(read::LIMIT), true);
     }
 
     /// For a second model that makes guesses: as quick as the first one, but it reads everything.
@@ -70,12 +80,13 @@ impl Options {
             Some(s) if !(s > 0.0 && s <= 1.0) => Err(format!("--attn-blocks needs a share above 0 and up to 1, not {s}")),
             _ if self.original && self.any() => Err("reading as the original does (--no-attn-shared) goes with no other way of reading".into()),
             _ if self.read_limit.is_some_and(|x| self.read_far.is_none() || !(x >= 1.0)) => Err("a limit needs far tokens, and is at least 1".into()),
+            _ if self.by_words && self.read_far.is_none() => Err("words lead to far tokens, so it needs some".into()),
             _ => Ok(self),
         }
     }
 
-    /// A way of reading by its name in `longchat`: normal, original, shared, b0.25 (blocks), far1024, max16 (a limit for far tokens), or several
-    /// joined by +.
+    /// A way of reading by its name in `longchat`: normal, original, shared, b0.25 (blocks), far1024 (at random), max16 (a limit for these), words (half
+    /// of them by rare words), or several joined by +.
     pub fn named(way: &str) -> Result<Self, String> {
         let mut o = Self::default();
         for part in way.split('+') {
@@ -84,6 +95,7 @@ impl Options {
                 "normal" => {}
                 "original" => o.original = true,
                 "shared" => o.shared = true,
+                "words" => o.by_words = true,
                 _ if part.starts_with("far") => o.read_far = Some(part[3..].parse().map_err(|e: std::num::ParseIntError| bad(e.to_string()))?),
                 _ if part.starts_with("max") => o.read_limit = Some(part[3..].parse().map_err(|e: std::num::ParseFloatError| bad(e.to_string()))?),
                 _ if part.starts_with('b') => o.blocks = Some(part[1..].parse().map_err(|e: std::num::ParseFloatError| bad(e.to_string()))?),
@@ -141,6 +153,8 @@ struct Stats {
     batches_far: usize,
     far_read: usize,
     far_all: usize,
+    /// blocks that words chose, the same for all layers
+    by_words: usize,
     shared: usize,
 }
 
@@ -160,8 +174,11 @@ pub struct Attention {
     follows: usize,
     /// [layer][key head], for a new token
     lists: Vec<List>,
-    /// [layer] for a batch of a prompt, only for layers on the processor
+    /// [layer] for a batch of a prompt
     far: Vec<Vec<Entry>>,
+    /// of the chat in the memory, and the blocks that they lead this batch to
+    words: Words,
+    sure: Vec<u32>,
     /// position of the token that would continue what `lists` remembers
     next: Option<usize>,
     /// the card was asked for a report about so many blocks
@@ -190,9 +207,11 @@ fn seed(pos: usize, list: usize) -> u32 {
 }
 
 impl Attention {
-    /// Before a pass: decides how it reads, and for lists of blocks chooses and sends them.
-    pub fn begin(&mut self, ctx: &CudaContext, pool: &CpuPool, pos: usize, batch: usize, is_reply: bool) -> Result<(), String> {
-        let follows = std::mem::take(&mut self.follows);
+    /// Before `tokens` pass through the layers and into the memory at `pos`: decides how they read, and for lists of blocks chooses and sends them.
+    pub fn begin(&mut self, ctx: &CudaContext, pool: &CpuPool, pos: usize, tokens: &[u32], is_reply: bool) -> Result<(), String> {
+        let (batch, follows) = (tokens.len(), std::mem::take(&mut self.follows));
+        // whatever way of reading is used now, a later one may ask for the words
+        self.words.follow(pos, tokens);
         self.pass = None;
         if self.place.is_empty() {
             return Ok(());
@@ -278,13 +297,18 @@ impl Attention {
         Ok(Some(Lists::PerHead))
     }
 
-    // tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0014
+    // tl: implements ferrous-fork/REQ-0012, ferrous-fork/REQ-0014, ferrous-fork/REQ-0033
     fn choose_for_batch(&mut self, ctx: &CudaContext, far: usize, pos: usize, batch: usize) -> Result<Option<Lists>, String> {
         let n_layers = self.place.len();
         self.far.resize_with(n_layers, Vec::new);
         let limit = self.opts.read_limit.unwrap_or(f32::INFINITY);
+        self.sure.clear();
+        if self.opts.by_words {
+            read::by_words(&mut self.words, far, pos + batch, batch, &mut self.sure);
+            self.stats.by_words += self.sure.len();
+        }
         for (l, list) in self.far.iter_mut().enumerate().filter(|(l, _)| self.place[*l] != Place::Original) {
-            read::choose(far, limit, pos + batch, batch, seed(pos, l), list);
+            read::choose(far, limit, pos + batch, batch, seed(pos, l), &self.sure, list);
             self.stats.far_read += list.len();
             self.stats.far_all += (pos + batch).div_ceil(W);
         }
@@ -386,7 +410,8 @@ impl Attention {
             parts.push(format!("blocks: {:.1}% of the past read for {} tokens, {} of them in full, choosing took {ms:.2} ms per token", of(s.read, s.all), s.tokens, s.full));
         }
         if o.read_far.is_some() {
-            parts.push(format!("far tokens: {} of {} batches read {:.1}% of the past", s.batches_far, s.batches, of(s.far_read, s.far_all)));
+            let by_words = if o.by_words { format!(", {} blocks by words", s.by_words) } else { String::new() };
+            parts.push(format!("far tokens: {} of {} batches read {:.1}% of the past{by_words}", s.batches_far, s.batches, of(s.far_read, s.far_all)));
         }
         Some(format!("Attention   : {}", parts.join(" | ")))
     }

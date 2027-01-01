@@ -1,0 +1,31 @@
+uid: REQ-0034
+type: requirement
+status: proposed
+title: Recommend far tokens only where complete replies allow it
+text: Reading with 4096 far tokens is recommended for texts of a length if replies
+  after it get at least nine tenths of the points for facts that replies get after
+  a reading with other rounding, and keep the meaning of the normal reply in at least
+  three quarters as many chats, scored by two different models who do not know which
+  is which. Otherwise the page says what was lost. For lengths that were not judged
+  in this engine the page says so and names what is known from the llama.cpp fork.
+rationale: 'A batch of 16 tokens is led by 16 words and not by 512, so the result
+  of the llama.cpp fork does not simply carry over. Both limits were written down
+  on 1 January 2027 before this engine had read a text this way. Nine tenths of the
+  facts is the limit of the llama.cpp fork (sampling-study REQ-0024 at ea10253).
+  Up to 30000 tokens facts alone cannot tell, because the end of a prompt sees everything:
+  there replies got 47 of 64 points with nothing read between the start and the newest
+  tokens, and 49 with other rounding, but kept 4.5 and 12.5 of 16 meanings (FND-0030,
+  FND-0034). Known by then: 4096 far tokens led by rare words kept 11 there, 1024
+  random ones 8.5.'
+normative: true
+links:
+- target: REQ-0018
+  type: derives_from
+  stamp: sha256:960a199ba25f7078cdbc24fe122aa234cd04c494ee51af46c9cbb0edbc87ea1f
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  priority: must
+  origin: ai
+key: 8ade423f-2708-4370-b184-b8b9745734c9

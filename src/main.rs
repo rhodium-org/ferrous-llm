@@ -1,5 +1,5 @@
-// Changed in the fork rhodium-org/ferrous-llm: shared reads by default, the command longchat, the options --no-attn-shared, --attn-blocks, --read-far,
-// --read-limit and --backend.
+// Changed in the fork rhodium-org/ferrous-llm: shared reads by default, the command longchat, the options --no-attn-shared, --attn-blocks, --read-far
+// and --backend.
 #![allow(dead_code)]
 mod attn;
 mod cuda;
@@ -134,8 +134,8 @@ OPTIONS:
 LONG CHATS (this fork; keys and values are read once for all heads that share them: faster, exact up to rounding):
   --no-attn-shared      Read them as the original engine does, and get the same words as there
   --attn-blocks <F>     For a new token, read only this share of the past, in guided random blocks: approximate, 0.25 recommended
-  --read-far <N>        While a long prompt is read, see its start, the newest tokens and N random ones from in between: approximate, 1024 recommended
-  --read-limit <X>      With --read-far, a random block counts at most X times (default: no limit)
+  --read-far <N>        While a long prompt is read, see its start, the newest tokens and N from in between, half of them where its rare words
+                        were said before, the others random: approximate, an experiment, try 4096
 "#
     );
 }
@@ -269,8 +269,7 @@ fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
             "--attn-shared" => { cli.attn.share(true); i += 1; }
             "--no-attn-shared" => { cli.attn.share(false); i += 1; }
             "--attn-blocks" => { cli.attn.blocks = Some(next(i)?.parse().map_err(|_| "bad --attn-blocks")?); i += 2; }
-            "--read-far" => { cli.attn.read_far = Some(next(i)?.parse().map_err(|_| "bad --read-far")?); i += 2; }
-            "--read-limit" => { cli.attn.read_limit = Some(next(i)?.parse().map_err(|_| "bad --read-limit")?); i += 2; }
+            "--read-far" => { cli.attn.far(next(i)?.parse().map_err(|_| "bad --read-far")?); i += 2; }
             other => return Err(format!("Unknown argument: {other}")),
         }
     }

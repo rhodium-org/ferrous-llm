@@ -1,0 +1,22 @@
+uid: TEST-0037
+type: test
+status: proposed
+title: The words are those of the memory as it is
+text: 'the_words_are_those_of_the_memory: after the end of a chat was taken back
+  and replaced, after guesses that were thrown away, after a batch was read again
+  and after the chat was cleared, the index gives what a new one gives for the same
+  tokens. In whole models, with and without a card, reading by words repeats to the
+  bit, reads other blocks than chance alone, and the line of statistics says how
+  many blocks words have chosen.'
+normative: false
+links:
+- target: REQ-0033
+  type: verifies
+  stamp: sha256:2fe2656295813df50860c53135fcfaee5cc0cda735147f26d9ebba9346a87447
+- target: REQ-0015
+  type: verifies
+  stamp: sha256:0e18916ccd6d0a6360297fad7ac4ab24b93c47be52f71333c0a2863f22cc1f4b
+attrs:
+  method: automated
+  origin: ai
+key: 9dd98111-47a6-4d44-ba70-26a31d1e8927

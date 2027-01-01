@@ -2514,7 +2514,7 @@ impl LlmModel {
         let kv_dim_global = self.cfg.n_kv_heads * self.cfg.head_dim;
         let eps = self.cfg.rms_eps;
         let b_i32 = b_cnt as i32;
-        self.attn.begin(&self.cuda, &self.cpu_pool, start_pos, b_cnt, is_decode)?;
+        self.attn.begin(&self.cuda, &self.cpu_pool, start_pos, tokens, is_decode)?;
 
         // === FAST PATH: FULL-MODEL CUDA GRAPH REPLAY FOR VRAM-RESIDENT DECODE (B=1) ===
         if is_decode && b_cnt == 1 && self.can_graph_full {

@@ -11,13 +11,13 @@ claims was not checked here.
 |---|---|---|---|
 | Shared reads (default) | Query heads that share keys and values read them once instead of once each, and the whole card takes part | the same up to rounding: as good, but often in other words than the original | always; `--no-attn-shared` turns them off |
 | `--attn-blocks SHARE` | For each new token, reads only a share of the past, in guided random blocks of 32 tokens | approximate below 1 | 0.25, when chats go beyond about 10000 tokens, or without a card from about 5000; not below 0.25 |
-| `--read-far N` | While a long prompt is read, every token sees its first 256 tokens, the newest 1024, and N random ones from in between | approximate | an experiment: faster, not judged yet for this engine |
+| `--read-far N` | While a long prompt is read, every token sees its first 256 tokens, the newest 1024, and N from in between: half of them where its rare words were said before, the others random | approximate | an experiment until the replies of this engine are judged; 4096, for prompts above about 11000 tokens |
 | `--backend cpu` | Runs a dense model on a machine without an NVIDIA card or driver | the same up to rounding | without a card |
 
 ```bash
 ferrous-llm chat --model model.gguf --ctx 32768                        # shared reads
 ferrous-llm chat --model model.gguf --ctx 32768 --attn-blocks 0.25     # for very long chats, approximate
-ferrous-llm chat --model model.gguf --ctx 32768 --read-far 1024        # experimental
+ferrous-llm chat --model model.gguf --ctx 32768 --read-far 4096        # experimental
 ferrous-llm chat --model model.gguf --ctx 32768 --no-attn-shared       # as the original engine
 ```
 
@@ -63,12 +63,18 @@ eighth is too little for such questions.
 
 ## Reading long prompts
 
-A prompt of 30000 tokens on an RTX 2060: 272 s in the original, 88 s with shared reads, 66 s with `--read-far 1024`, which reads at an even speed
-however long the text is. What is left is mostly matrix products.
+A prompt of 30000 tokens on an RTX 2060: 272 s in the original, 88 s with shared reads, 66 s with 1024 far tokens, at an even speed however
+long the text is. What is left is mostly matrix products: the engine reads 16 tokens at a time.
 
-Far tokens are an experiment. In our fork of llama.cpp, texts of 12000 to 30000 tokens kept their facts, but the replies moved away from the normal ones
-more often than by rounding, and a text of 120000 tokens lost facts. The replies of this engine are not judged yet. `--read-limit 16` lets no random block
-count more than 16 times, which is another experiment.
+`--read-far N` chooses what to read from the middle of the text in two ways. Half of the N tokens are the places that hold the rarest words of what is
+being read, so a name that comes up again leads back to what was said about it. The others are random, the same number from every doubling of the
+distance; each counts for those that were not drawn, but at most 16 times. The last 256 tokens of a prompt, where the question usually is, see everything.
+
+This is the rule of our fork of llama.cpp. There a 7B model answered questions about three texts of 60000 and three of 120000 tokens as well after
+reading with 4096 such tokens as with other rounding, 104.5 of 121 points against 103.5, while random places alone lost facts, 89.5
+([FND-0037](https://github.com/rhodium-org/llm-sampling-study/blob/ea10253/idd/findings/FND-0037.yml)). That does not simply carry over: llama.cpp reads 512
+tokens at a time and looks for the words of all of them, this engine 16. Its own replies are being judged, for texts of up to 30000 tokens, so treat the
+option as an experiment until then. Longer texts were not judged with this engine.
 
 ## On the processor, and without a card
 
@@ -91,7 +97,7 @@ One token of a reply on a laptop with an Intel i5-8265U, 4 threads, everything i
 | 30000 | 309 | 197 | 109 | 96 |
 
 About 80 ms of every token are matrix products and stay. Reading a prompt of 30000 tokens takes about 100 minutes with the original loops, 50 with shared
-reads, and 32 with `--read-far 1024`, not counting that a laptop slows down when it gets hot.
+reads, and 32 with 1024 far tokens, not counting that a laptop slows down when it gets hot.
 
 ## Limits
 
@@ -105,7 +111,7 @@ reads, and 32 with `--read-far 1024`, not counting that a laptop slows down when
 ## Check it
 
 The summary has a line that shows what was at work: in how many passes reads were shared, and with an option how much of the past was read, how often
-everything was read, and how long choosing took. A line at the start says which layers keep the original attention, and why.
+everything was read, how many blocks the words chose, and how long choosing took. A line at the start says which layers keep the original attention, and why.
 
 ```bash
 ferrous-llm longchat --model model.gguf --chats long.txt --ways normal,shared,b0.25 --text    # each chat read once, answered in every way
