@@ -1,0 +1,27 @@
+uid: REQ-0032
+type: requirement
+status: proposed
+title: Make nothing slower by default
+text: In the shapes of common models, from short chats on, a token with the default
+  takes no longer than in the original, up to the noise of the measurement. Where
+  shared reads cannot keep that, the original attention stays. On the card they take
+  a few MB, and the lists for the other ways only get memory when one of them is
+  used. If there is no room the program says so and names the option that does without.
+rationale: Until 2027-01-01 two shapes had been timed, 12 heads on 2 and 28 on 4.
+  On the processor, a single token of a model with as many key heads as query heads
+  has nothing to share, and there the loops of the original engine took a quarter
+  less; they give the same bits, so they are used. Going on without shared reads
+  when there is no room would hide a chat that is many times slower; the engine leaves
+  about 200 MB free, so this should not happen.
+normative: true
+links:
+- target: RSK-0008
+  type: mitigates
+  stamp: sha256:ff7f7cc101e39425f27f44c2fe34500488add71da48023a9db10498a27059cb0
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+attrs:
+  origin: ai
+  priority: must
+key: eb262523-bab2-45a1-934d-7fba96e59fd1

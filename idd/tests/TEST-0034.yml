@@ -1,0 +1,16 @@
+uid: TEST-0034
+type: test
+status: proposed
+title: Where nothing is shared the original loops stay
+text: 'where_nothing_is_shared_the_original_loops_stay: a tiny model with as many
+  key heads as query heads, all layers on the processor. Single tokens are not counted
+  as shared, batches are, and the bits are those of the original.'
+normative: false
+links:
+- target: REQ-0032
+  type: verifies
+  stamp: sha256:6094ca6f54a123c473af122943c3dc926316cb5f227b5cebb9326ac3b8f9d7a5
+attrs:
+  origin: ai
+  method: automated
+key: 86a19d99-122a-4e8d-b329-9376b0e8c542

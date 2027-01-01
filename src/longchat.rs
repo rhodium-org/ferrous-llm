@@ -12,9 +12,9 @@
 //!   batch WAY CHAT TOKENS ROUND MS SIZE                       with --batches: the time to read the last SIZE tokens up to there, as part of a prompt
 //!   work read|WAY CHAT ...                                    what the way of reading did, see `Attention::summary`; with --at, reading counts afresh
 //!                                                             after every stop
-//! Ways: normal, shared (--attn-shared), b0.25 (--attn-blocks 0.25), far1024 (--read-far 1024), or several of them joined by +. far1024+max16
-//! (--read-limit 16) lets no drawn block count more than 16 times. original: on the processor, the loops of the original engine; there normal has shared
-//! reads, because they give the same bits
+//! Ways: normal (on the card the kernel of the original engine), shared (what the other commands start from), b0.25 (--attn-blocks 0.25), far1024
+//! (--read-far 1024), or several of them joined by +. far1024+max16 (--read-limit 16) lets no drawn block count more than 16 times. original
+//! (--no-attn-shared): like normal, but on the processor with the loops of the original engine; there normal has shared reads, which give the same bits
 // tl: implements ferrous-fork/REQ-0016, ferrous-fork/REQ-0017, ferrous-fork/REQ-0029
 
 use std::io::Write;

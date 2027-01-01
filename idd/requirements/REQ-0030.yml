@@ -1,0 +1,27 @@
+uid: REQ-0030
+type: requirement
+status: proposed
+title: Share reads without being asked
+text: chat, run, profile, bench and logits start with shared reads, and so does a
+  second model that makes guesses. A line at the start says in how many layers, and
+  names the option that brings back the original.
+rationale: 'Decided by the owner on 2027-01-01, in answer to QST-0001. Shared reads
+  are exact up to rounding (REQ-0002), and two blind readers scored complete replies
+  like those of the original (FND-0002 in engines/ferrous-llm of llm-sampling-study).
+  Who pays: whoever compares replies word for word with the original gets other words
+  until they give --no-attn-shared. Before, everyone had to know an option, and whoever
+  did not waited 26 times as long for each token of a long chat. A second model without
+  it would be what a long chat waits for. longchat keeps the names of its ways, so
+  that its results stay comparable.'
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: RSK-0005
+  type: mitigates
+  stamp: sha256:f31f7fe4218ff9966e62bf976660d1820345925217a3bf46f3f5a90e9c70a9ca
+attrs:
+  origin: ai
+  priority: must
+key: 1b109139-21b2-475c-af21-8fa1dd101daf

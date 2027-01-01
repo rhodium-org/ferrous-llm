@@ -1,0 +1,21 @@
+uid: REQ-0031
+type: requirement
+status: proposed
+title: Approximate only when asked
+text: Reading only a part of the past, for a new token or for a prompt, needs its
+  option. Nothing turns it on by itself.
+rationale: This is where the default ends. A quarter passed the blind reading of
+  26 chats with one small model, which is not enough to decide for people who did
+  not ask.
+normative: true
+links:
+- target: INT-0001
+  type: derives_from
+  stamp: sha256:75767df1b351ccc38c66f12c8b457012a1ba3e70b92b6f42a16d58be7404ee6e
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  origin: ai
+  priority: must
+key: 12675281-b589-4a8d-890a-acda89dc1dcb

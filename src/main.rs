@@ -1,4 +1,5 @@
-// Changed in the fork rhodium-org/ferrous-llm: the command longchat, the options --attn-shared, --attn-blocks, --read-far, --read-limit and --backend.
+// Changed in the fork rhodium-org/ferrous-llm: shared reads by default, the command longchat, the options --no-attn-shared, --attn-blocks, --read-far,
+// --read-limit and --backend.
 #![allow(dead_code)]
 mod attn;
 mod cuda;
@@ -130,8 +131,8 @@ OPTIONS:
   --cpu-only            Force tiered CPU/NVMe path for dense layers (testing)
   --backend <cuda|cpu>  cpu = a dense model on a machine without an NVIDIA card (this fork, default: cuda)
 
-LONG CHATS (this fork, all off by default):
-  --attn-shared         Read keys and values once for all heads that share them: faster, exact up to rounding
+LONG CHATS (this fork; keys and values are read once for all heads that share them: faster, exact up to rounding):
+  --no-attn-shared      Read them as the original engine does, and get the same words as there
   --attn-blocks <F>     For a new token, read only this share of the past, in guided random blocks: approximate, 0.25 recommended
   --read-far <N>        While a long prompt is read, see its start, the newest tokens and N random ones from in between: approximate, 1024 recommended
   --read-limit <X>      With --read-far, a random block counts at most X times (default: no limit)
@@ -172,8 +173,7 @@ struct CliArgs {
     attn: attn::Options,
 }
 
-fn parse_args() -> Result<CliArgs, String> {
-    let args: Vec<String> = std::env::args().collect();
+fn parse_args(args: Vec<String>) -> Result<CliArgs, String> {
     if args.len() < 2 {
         print_usage();
         return Err("Missing subcommand".into());
@@ -215,7 +215,7 @@ fn parse_args() -> Result<CliArgs, String> {
         no_card: false,
         think: None,
         preload: true,
-        attn: attn::Options::default(),
+        attn: attn::Options::standard(),
     };
 
     let mut temp_explicit = false;
@@ -266,7 +266,8 @@ fn parse_args() -> Result<CliArgs, String> {
             "--think" => { cli.think = Some(true); i += 1; }
             "--no-think" => { cli.think = Some(false); i += 1; }
             "--no-preload" => { cli.preload = false; i += 1; }
-            "--attn-shared" => { cli.attn.shared = true; i += 1; }
+            "--attn-shared" => { cli.attn.share(true); i += 1; }
+            "--no-attn-shared" => { cli.attn.share(false); i += 1; }
             "--attn-blocks" => { cli.attn.blocks = Some(next(i)?.parse().map_err(|_| "bad --attn-blocks")?); i += 2; }
             "--read-far" => { cli.attn.read_far = Some(next(i)?.parse().map_err(|_| "bad --read-far")?); i += 2; }
             "--read-limit" => { cli.attn.read_limit = Some(next(i)?.parse().map_err(|_| "bad --read-limit")?); i += 2; }
@@ -393,14 +394,13 @@ fn show_attention(model: &LlmModel) {
 }
 
 fn run_main() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|c| c == "longchat") {
-        return longchat::run(&args[1..]);
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("longchat") => return longchat::run(&args[2..]),
+        Some("attnbench") => return attn::bench::run(&args[2..]),
+        _ => {}
     }
-    if args.first().is_some_and(|c| c == "attnbench") {
-        return attn::bench::run(&args[1..]);
-    }
-    let cli = parse_args()?;
+    let cli = parse_args(args)?;
     if cli.cmd == "info" {
         return cmd_info(&cli.model);
     }
@@ -449,7 +449,7 @@ fn run_main() -> Result<(), String> {
 
     let _ = cli.attn.clone().check()?;
     if cli.attn.any() && matches!(peek_arch.as_str(), "deepseek2" | "qwen35" | "qwen4exp") {
-        eprintln!("[attn] {peek_arch} keeps the normal attention: it has another kind than --attn-shared, --attn-blocks and --read-far work on");
+        eprintln!("[attn] {peek_arch} keeps the original attention, which is of another kind than shared reads, --attn-blocks and --read-far work on");
     }
 
     if cli.no_card && matches!(peek_arch.as_str(), "deepseek2" | "qwen35" | "qwen4exp") {
@@ -1203,7 +1203,9 @@ fn run_main() -> Result<(), String> {
             preload: false,
         };
         eprintln!("[spec] Loading draft model: {dp}");
-        Some(LlmModel::load(dp, Arc::clone(&cuda), Arc::clone(&kernels), &d_opts)?)
+        let mut draft = LlmModel::load(dp, Arc::clone(&cuda), Arc::clone(&kernels), &d_opts)?;
+        draft.set_attention(&cli.attn.for_guesses())?;
+        Some(draft)
     } else {
         None
     };

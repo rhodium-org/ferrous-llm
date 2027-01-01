@@ -4477,7 +4477,7 @@ impl LlmModel {
             }
 
             // Fork: keys and values are read once for the heads that share them, with the same bits as BARRIER 2 below, see src/attn/cpu.rs
-            if win_l == 0 && softcap == 0.0 && hd % 8 == 0 && self.attn.takes_processor() {
+            if win_l == 0 && softcap == 0.0 && hd % 8 == 0 && self.attn.takes_processor(kv_group, b_cnt) {
                 let total_qh = b_cnt * n_heads;
                 let q_ptr = self.cpu_q.as_mut_ptr() as usize;
                 let (q_norm, cfg) = (meta.attn_q_norm.as_deref(), &self.cfg);

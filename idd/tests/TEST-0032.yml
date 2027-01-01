@@ -1,0 +1,16 @@
+uid: TEST-0032
+type: test
+status: proposed
+title: Guesses by a second model that shares reads
+text: 'a_second_model_guesses_with_shared_reads on the card and a_second_model_guesses_without_a_card:
+  a copy of a tiny model makes the guesses for it, and nearly all of them are accepted.
+  Both models share reads in every pass.'
+normative: false
+links:
+- target: REQ-0030
+  type: verifies
+  stamp: sha256:c9b06e666f91a5d2d0b6fe48a0ed429ad4a397b273c94a344f306ee0d6d7df46
+attrs:
+  origin: ai
+  method: automated
+key: 6370b626-7005-442d-9fc3-c20e3ff3f4ee

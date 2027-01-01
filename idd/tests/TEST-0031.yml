@@ -1,0 +1,24 @@
+uid: TEST-0031
+type: test
+status: proposed
+title: What a command starts from
+text: 'the_commands_start_with_shared_reads: command lines as a person writes them.
+  Without an option there are shared reads and nothing that approximates, with --no-attn-shared
+  the original and nothing else, and that together with a share or far tokens is
+  refused. A tiny model set up this way counts every pass as shared and says so.
+  It needs no card, so it runs on every machine.'
+normative: false
+links:
+- target: REQ-0030
+  type: verifies
+  stamp: sha256:c9b06e666f91a5d2d0b6fe48a0ed429ad4a397b273c94a344f306ee0d6d7df46
+- target: REQ-0031
+  type: verifies
+  stamp: sha256:88495673172585608a9071d541cf02b635c0944b00d695e7a369e51bb9e95a9d
+- target: REQ-0001
+  type: verifies
+  stamp: sha256:323a62b00402cd2b3eee8ace1ad243f4a28997e2f881ac77a67bc6a909aefaac
+attrs:
+  origin: ai
+  method: automated
+key: 49f72754-28d8-4a7c-b3ea-ab1b51be48ef

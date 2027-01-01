@@ -6,14 +6,15 @@ text: 'a_whole_model_on_the_card: a tiny model with random weights. Shared reads
   change its output by rounding only, a share of 1 gives their bits. With a quarter
   only the first token after the prompt reads everything, and again after a rollback,
   also to the same place, and after a reset. A second run gives the same bits, and
-  without an option the output is as before. Reading with far tokens starts at the
-  length it should and repeats to the bit. The line of statistics is there with an
-  option and not without.'
+  back in the way of the original the output is as before. Reading with far tokens
+  starts at the length it should and repeats to the bit. The line of statistics is
+  there, and not in the way of the original. Only the ways that need lists get memory
+  for them.'
 normative: false
 links:
 - target: REQ-0001
   type: verifies
-  stamp: sha256:d586a0f96eec8a948be720b3978fadb5ac01d1bc01c5012bfb528ec0555f9990
+  stamp: sha256:323a62b00402cd2b3eee8ace1ad243f4a28997e2f881ac77a67bc6a909aefaac
 - target: REQ-0002
   type: verifies
   stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
@@ -34,9 +35,8 @@ links:
   stamp: sha256:369915968c1f1d5acc64aafc19b26c2f1bfda95a17279eb841b96226f304034e
 - target: REQ-0015
   type: verifies
-  stamp: sha256:29308314b134e34ebfefb2707302f740574693311df12d19282394e2ddc489ec
+  stamp: sha256:cfc22b331e3e39c540f8e0dc0266dde4e7ac3096e56e9c8a2e364eeee89d4feb
 attrs:
   method: automated
   origin: ai
-reviewed: sha256:1e688a21ee10a40a015fc00b09c48c08c573814ccd2a2ccb8172e53779be7521
 key: fe9959d1-06f1-4652-95ae-8b33e83581ae

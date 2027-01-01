@@ -82,6 +82,12 @@ pub struct Card {
     part: GpuBuf,
     /// [layer][query head] largest score and one over the sum of the weights, of the last token
     total: GpuBuf,
+    lists: Option<Room>,
+}
+
+/// Memory for lists of blocks and the report about them, on the card and for the way there and back. It grows with the longest chat, and reading
+/// everything does without it.
+struct Room {
     offs: GpuBuf,
     entries: GpuBuf,
     mass: GpuBuf,
@@ -122,8 +128,6 @@ impl Card {
         let (units, heads) = (ctx.sm_count.max(1) as usize, shape.n_heads);
         // parts of all tokens of a batch
         let parts = (1..=shape.max_batch.max(1)).map(|b| b * Self::cut(units, shape.n_kv, b)).max().unwrap_or(1);
-        let lists = shape.n_layers * shape.n_kv;
-        let entries = lists * (shape.max_seq / W + 2);
         Ok(Self {
             fn_token: ctx.get_fn(module, &token)?,
             fn_text: ctx.get_fn(module, &text)?,
@@ -135,22 +139,48 @@ impl Card {
             meta: GpuBuf::alloc(ctx, parts * heads * 8)?,
             part: GpuBuf::alloc(ctx, parts * heads * shape.head_dim * 4)?,
             total: GpuBuf::alloc(ctx, shape.n_layers * heads * 8)?,
-            offs: GpuBuf::alloc(ctx, (lists + 1) * 4)?,
-            entries: GpuBuf::alloc(ctx, entries * size_of::<Entry>())?,
-            mass: GpuBuf::alloc(ctx, entries * group * 8)?,
-            shares: GpuBuf::alloc(ctx, entries * 4)?,
-            h_offs: PinnedBuf::alloc(ctx, (lists + 1) * 4)?,
-            h_entries: PinnedBuf::alloc(ctx, entries * size_of::<Entry>())?,
-            h_shares: PinnedBuf::alloc(ctx, entries * 4)?,
+            lists: None,
         })
     }
 
+    /// Takes the memory for lists of blocks, unless it is there already.
+    // tl: implements ferrous-fork/REQ-0032
+    pub fn make_room_for_lists(&mut self, ctx: &CudaContext) -> Result<(), String> {
+        if self.lists.is_none() {
+            let (s, lists) = (&self.shape, self.shape.n_layers * self.shape.n_kv);
+            let entries = lists * (s.max_seq / W + 2);
+            self.lists = Some(Room {
+                offs: GpuBuf::alloc(ctx, (lists + 1) * 4)?,
+                entries: GpuBuf::alloc(ctx, entries * size_of::<Entry>())?,
+                mass: GpuBuf::alloc(ctx, entries * s.group() * 8)?,
+                shares: GpuBuf::alloc(ctx, entries * 4)?,
+                h_offs: PinnedBuf::alloc(ctx, (lists + 1) * 4)?,
+                h_entries: PinnedBuf::alloc(ctx, entries * size_of::<Entry>())?,
+                h_shares: PinnedBuf::alloc(ctx, entries * 4)?,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn has_room_for_lists(&self) -> bool {
+        self.lists.is_some()
+    }
+
+    fn room(&self) -> &Room {
+        self.lists.as_ref().expect("make_room_for_lists comes before the first list")
+    }
+
     pub fn free(&mut self, ctx: &CudaContext) {
-        for b in [&mut self.meta, &mut self.part, &mut self.total, &mut self.offs, &mut self.entries, &mut self.mass, &mut self.shares] {
+        for b in [&mut self.meta, &mut self.part, &mut self.total] {
             b.free_with(ctx);
         }
-        for b in [&mut self.h_offs, &mut self.h_entries, &mut self.h_shares] {
-            b.free_with(ctx);
+        if let Some(mut r) = self.lists.take() {
+            for b in [&mut r.offs, &mut r.entries, &mut r.mass, &mut r.shares] {
+                b.free_with(ctx);
+            }
+            for b in [&mut r.h_offs, &mut r.h_entries, &mut r.h_shares] {
+                b.free_with(ctx);
+            }
         }
     }
 
@@ -166,12 +196,13 @@ impl Card {
             return Err(format!("shared reads: a batch of {} in layer {} was not planned for", j.batch, j.layer));
         }
         let parts = Self::cut(self.units, s.n_kv, j.batch);
-        let (offs, entries, mass) = match lists {
-            Lists::All => (0, 0, 0),
-            Lists::PerHead => (self.offs.ptr, self.entries.ptr, self.mass.ptr),
-            Lists::PerLayer => (self.offs.ptr, self.entries.ptr, 0),
-        };
         let per_head = (lists == Lists::PerHead) as i32;
+        let (offs, entries, mass) = if lists == Lists::All {
+            (0, 0, 0)
+        } else {
+            let r = self.room();
+            (r.offs.ptr, r.entries.ptr, if per_head == 1 { r.mass.ptr } else { 0 })
+        };
         let list = (if lists == Lists::PerHead { j.layer * s.n_kv } else { j.layer }) as i32;
         let (n_kv, start, batch, n_parts) = (s.n_kv as i32, j.start_pos as i32, j.batch as i32, parts as i32);
         let total = self.total.ptr + (j.layer * s.n_heads * 8) as u64;
@@ -196,40 +227,43 @@ impl Card {
 
     /// After the last layer of a token with lists per head: how much attention every block got.
     pub fn launch_report(&self, ctx: &CudaContext) -> Result<(), String> {
-        let (lists, group) = (self.shape.n_layers * self.shape.n_kv, self.shape.group() as i32);
+        let (lists, group, r) = (self.shape.n_layers * self.shape.n_kv, self.shape.group() as i32, self.room());
         ctx.launch(
             self.fn_report,
             (lists as u32, 1, 1),
             (128, 1, 1),
             0,
             ctx.compute_stream,
-            &mut args![self.offs.ptr, self.mass.ptr, self.total.ptr, self.shares.ptr, group],
+            &mut args![r.offs.ptr, r.mass.ptr, self.total.ptr, r.shares.ptr, group],
         )
     }
 
     /// Room for the lists of the next launch: where each one starts, and all of them one behind the other.
     pub fn lists(&mut self) -> (&mut [u32], &mut [Entry]) {
+        let r = self.room();
         unsafe {
             (
-                std::slice::from_raw_parts_mut(self.h_offs.ptr.cast(), self.h_offs.len / 4),
-                std::slice::from_raw_parts_mut(self.h_entries.ptr.cast(), self.h_entries.len / size_of::<Entry>()),
+                std::slice::from_raw_parts_mut(r.h_offs.ptr.cast(), r.h_offs.len / 4),
+                std::slice::from_raw_parts_mut(r.h_entries.ptr.cast(), r.h_entries.len / size_of::<Entry>()),
             )
         }
     }
 
     /// Sends the lists to the card. They must not be touched until the stream was waited for.
     pub fn send_lists(&self, ctx: &CudaContext, n_lists: usize, n_entries: usize) -> Result<(), String> {
-        ctx.h2d_async(self.offs.ptr, self.h_offs.ptr, (n_lists + 1) * 4, ctx.compute_stream)?;
-        ctx.h2d_async(self.entries.ptr, self.h_entries.ptr, n_entries * size_of::<Entry>(), ctx.compute_stream)
+        let r = self.room();
+        ctx.h2d_async(r.offs.ptr, r.h_offs.ptr, (n_lists + 1) * 4, ctx.compute_stream)?;
+        ctx.h2d_async(r.entries.ptr, r.h_entries.ptr, n_entries * size_of::<Entry>(), ctx.compute_stream)
     }
 
     /// Asks for the report. It is there once the stream was waited for.
     pub fn fetch_shares(&self, ctx: &CudaContext, n_entries: usize) -> Result<(), String> {
-        ctx.d2h_async(self.h_shares.ptr, self.shares.ptr, n_entries * 4, ctx.compute_stream)
+        let r = self.room();
+        ctx.d2h_async(r.h_shares.ptr, r.shares.ptr, n_entries * 4, ctx.compute_stream)
     }
 
     pub fn shares(&self) -> &[f32] {
-        self.h_shares.as_f32_slice()
+        self.room().h_shares.as_f32_slice()
     }
 }
 

@@ -2,6 +2,7 @@
 //! Qwen2.5-1.5B unless LAYERS, HEADS, KV or DIM say otherwise. Prints for every length and way the median, the tenth percentile and the smallest time
 //! in ms: on a card that others use too, the last ones are closer to the truth.
 //! `attnbench --processor THREADS [TOKENS...]`: the same for one layer on the processor. This needs no card.
+//! With --exact at the end only the ways that read everything, the original and shared reads.
 // tl: implements ferrous-fork/REQ-0019
 
 use std::time::Instant;
@@ -39,7 +40,7 @@ fn time(mut pass: impl FnMut() -> Result<(), String>) -> Result<String, String> 
     Ok(format!("{:8.3} {:8.3} {:8.3}", ms[ms.len() / 2], ms[ms.len() / 10], ms[0]))
 }
 
-fn on_processor(threads: usize, lengths: &[usize]) -> Result<(), String> {
+fn on_processor(threads: usize, lengths: &[usize], exact: bool) -> Result<(), String> {
     let (heads, n_kv, d) = (size("HEADS", 12), size("KV", 2), size("DIM", 128));
     let (cell, most, scale, pool) = (n_kv * d, *lengths.iter().max().unwrap(), 1.0 / (d as f32).sqrt(), CpuPool::new(threads));
     let mut state = 1u32;
@@ -77,7 +78,7 @@ fn on_processor(threads: usize, lengths: &[usize]) -> Result<(), String> {
             for (name, every) in [("shared", 1), ("blocks 25.0%", 4), ("blocks 12.5%", 8)] {
                 let last = (n - 1) / W;
                 let list: Vec<Entry> = (0..=last).filter(|b| b % every == 0 || b + 1 >= last).map(|b| Entry { block: b as u32, log_weight: 0.0 }).collect();
-                if batch > 1 && every > 1 {
+                if every > 1 && (batch > 1 || exact) {
                     continue;
                 }
                 let t = time(|| {
@@ -93,15 +94,20 @@ fn on_processor(threads: usize, lengths: &[usize]) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    let (exact, args) = match args.split_last() {
+        Some((last, others)) if last == "--exact" => (true, others),
+        _ => (false, args),
+    };
     if args.first().is_some_and(|a| a == "--processor") {
         let threads = args.get(1).and_then(|a| a.parse().ok()).ok_or("--processor needs the number of threads")?;
-        return on_processor(threads, &numbers(&args[2..])?);
+        return on_processor(threads, &numbers(&args[2..])?, exact);
     }
     let lengths = numbers(args)?;
     let max_seq = lengths.iter().max().unwrap().next_multiple_of(W) + W;
     let s = Shape { n_layers: size("LAYERS", 28), n_heads: size("HEADS", 12), n_kv: size("KV", 2), head_dim: size("DIM", 128), max_seq, max_batch: BATCH };
     let ctx = CudaContext::new(0)?;
     let (kernels, mut card, stream) = (GpuKernels::load(&ctx)?, Card::new(&ctx, s)?, ctx.compute_stream);
+    card.make_room_for_lists(&ctx)?;
     let mut state = 1u32;
     let mut unit = move || {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -128,7 +134,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     for &n in &lengths {
         for (batch, share) in [(1, None), (1, Some(1.0)), (1, Some(0.25)), (1, Some(0.125)), (BATCH, None), (BATCH, Some(0.0))] {
             for original in [true, false] {
-                if original && share.is_some() {
+                if share.is_some() && (original || exact) {
                     continue;
                 }
                 // the lists: spread over the text at random, or those for a long prompt

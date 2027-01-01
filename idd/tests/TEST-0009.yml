@@ -11,7 +11,7 @@ links:
   stamp: sha256:9d46ec9c626ddcfddae9e9f0a26ef5160743646cdd5d1b3cb46e1edd956f3247
 - target: REQ-0004
   type: verifies
-  stamp: sha256:6ff3b146f174e0d97f6467f00b58575bd10a0a6d4d8ea9738e6e8a48a5cc2181
+  stamp: sha256:fa54708a5b2aad6b270e70c9b0c25cecebf5294c26005f3628cdeeeccef35999
 - target: REQ-0010
   type: verifies
   stamp: sha256:a779a5908b06f96f030be4da50172ebe1c74045ca609be3254196c32d57a6689

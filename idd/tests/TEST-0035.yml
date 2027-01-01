@@ -1,0 +1,16 @@
+uid: TEST-0035
+type: test
+status: proposed
+title: The shapes of common models
+text: 'engines/ferrous-llm/shapes.sh in llm-sampling-study: the attention alone,
+  original beside shared, in the shapes of common models and from 50 tokens on, on
+  a card that nothing else uses and on a processor.'
+normative: false
+links:
+- target: REQ-0032
+  type: verifies
+  stamp: sha256:6094ca6f54a123c473af122943c3dc926316cb5f227b5cebb9326ac3b8f9d7a5
+attrs:
+  origin: ai
+  method: manual
+key: 755a2f3b-4d3e-47c2-af5a-78286f5e1df7

@@ -7,7 +7,7 @@ normative: true
 links:
 - target: INT-0002
   type: derives_from
-  stamp: sha256:320c4c14ff8073796ad38e1293b41a74122e3c9ca6b9eceeceb887bb286f0dab
+  stamp: sha256:c5bd44e2fc26742e098db6cbfb0a6df8e5348ba6e6a5a1c02d52b2e2b601b80f
 attrs:
   priority: should
   origin: ai

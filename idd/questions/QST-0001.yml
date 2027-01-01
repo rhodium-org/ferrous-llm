@@ -2,7 +2,8 @@ uid: QST-0001
 type: question
 status: proposed
 title: Should shared reads be on by default on the card?
-text: They are exact up to rounding, and rounding changes the wording of some replies.
+text: 'They are exact up to rounding, and rounding changes the wording of some replies.
+  Answered by the owner on 2027-01-01: yes.'
 normative: false
 attrs:
   origin: ai

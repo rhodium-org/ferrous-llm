@@ -22,12 +22,13 @@ use card::{Card, Job, Lists, Shape};
 use cpu::CpuJob;
 use read::Entry;
 
-/// What was asked for. Without any of it the engine works as the original.
+/// What was asked for. `default()` is the way called normal in `longchat`: on the card the kernel of the original engine, on the processor its bits.
+/// The commands start from `standard()`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
-    /// the loops of the original engine on the processor, to compare with; only for `longchat`
+    /// `--no-attn-shared`: the attention of the original engine, on the processor its loops as well
     pub original: bool,
-    /// `--attn-shared`: exact up to rounding
+    /// keys and values are read once for all heads that share them: exact up to rounding
     pub shared: bool,
     /// `--attn-blocks SHARE`: how much of the past a new token reads
     pub blocks: Option<f32>,
@@ -38,15 +39,36 @@ pub struct Options {
 }
 
 impl Options {
+    /// What a command starts from. Nothing that approximates ever belongs here.
+    // tl: implements ferrous-fork/REQ-0030, ferrous-fork/REQ-0031
+    pub fn standard() -> Self {
+        Self { shared: true, ..Self::default() }
+    }
+
+    /// `--attn-shared` and `--no-attn-shared`
+    pub fn share(&mut self, yes: bool) {
+        (self.shared, self.original) = (yes, !yes);
+    }
+
+    /// For a second model that makes guesses: as quick as the first one, but it reads everything.
+    pub fn for_guesses(&self) -> Self {
+        Self { shared: self.shared, original: self.original, ..Self::default() }
+    }
+
     /// Does anything of this change how the past is read?
     pub fn any(&self) -> bool {
-        self.shared || self.blocks.is_some() || self.read_far.is_some()
+        self.shared || self.approximates()
+    }
+
+    /// Is a part of the past left out, so that there are lists of what is read?
+    fn approximates(&self) -> bool {
+        self.blocks.is_some() || self.read_far.is_some()
     }
 
     pub fn check(self) -> Result<Self, String> {
         match self.blocks {
             Some(s) if !(s > 0.0 && s <= 1.0) => Err(format!("--attn-blocks needs a share above 0 and up to 1, not {s}")),
-            _ if self.original && self.any() => Err("the original way of reading goes with no other".into()),
+            _ if self.original && self.any() => Err("reading as the original does (--no-attn-shared) goes with no other way of reading".into()),
             _ if self.read_limit.is_some_and(|x| self.read_far.is_none() || !(x >= 1.0)) => Err("a limit needs far tokens, and is at least 1".into()),
             _ => Ok(self),
         }
@@ -130,6 +152,8 @@ pub struct Attention {
     /// of every layer; empty as long as no option was asked for
     place: Vec<Place>,
     n_kv: usize,
+    /// query heads on one key head
+    group: usize,
     /// how this pass through the layers reads; `None`: the original attention
     pass: Option<Lists>,
     /// tokens of the prompt after the next batch
@@ -189,7 +213,8 @@ impl Attention {
                 _ => all,
             };
         }
-        self.stats.shared += (self.pass == Some(Lists::All)) as usize;
+        let at_work = self.card.is_some() || self.takes_processor(self.group, batch);
+        self.stats.shared += (at_work && self.pass == Some(Lists::All)) as usize;
         Ok(())
     }
 
@@ -280,10 +305,11 @@ impl Attention {
         Ok(Some(Lists::PerLayer))
     }
 
-    /// Does `on_processor` compute the attention of layers that are not on the card? Otherwise the loops of the original engine do.
-    // tl: implements ferrous-fork/REQ-0005, ferrous-fork/REQ-0029
-    pub fn takes_processor(&self) -> bool {
-        cpu::enabled() && !self.opts.original
+    /// Does `on_processor` compute the attention of layers that are not on the card? Otherwise the loops of the original engine do, which give the same
+    /// bits: when they were asked for, and for a single token when every query head has keys of its own. Then nothing is shared, and they are faster.
+    // tl: implements ferrous-fork/REQ-0005, ferrous-fork/REQ-0029, ferrous-fork/REQ-0032
+    pub fn takes_processor(&self, group: usize, batch: usize) -> bool {
+        !self.opts.original && (group > 1 || batch > 1 || self.pass == Some(Lists::PerHead))
     }
 
     /// The attention of a layer that is not on the card. Without an option, or for a layer that keeps the original attention, everything is read.
@@ -383,10 +409,20 @@ impl LlmModel {
             return Ok(());
         }
         self.drop_graphs()?;
+        let (any, lists) = (opts.any(), opts.approximates());
         self.attn.opts = opts;
-        if !self.attn.opts.any() || !self.attn.place.is_empty() {
-            return Ok(());
+        if any && self.attn.place.is_empty() {
+            self.place_attention()?;
         }
+        match &mut self.attn.card {
+            Some(card) if lists => card.make_room_for_lists(&self.cuda),
+            _ => Ok(()),
+        }
+    }
+
+    /// Decides for every layer where its attention is computed, and gets the kernels for the card.
+    // tl: implements ferrous-fork/REQ-0003, ferrous-fork/REQ-0030, ferrous-fork/REQ-0032
+    fn place_attention(&mut self) -> Result<(), String> {
         let c = &self.cfg;
         let n_kv = c.kv_heads_per_layer.iter().copied().find(|&n| n > 0).unwrap_or(1);
         let shape = Shape { n_layers: c.n_layers, n_heads: c.n_heads, n_kv, head_dim: c.head_dim, max_seq: self.kv.max_seq, max_batch: self.scratch.max_batch };
@@ -405,30 +441,30 @@ impl LlmModel {
                 _ if c.kv_heads_per_layer[l] != n_kv => Err("another number of key heads"),
                 Some(why) if gpu => Err(why),
                 _ if gpu => Ok(Place::Card),
-                _ if c.head_dim % 8 != 0 || !cpu::enabled() => Err("shared reads on the processor are off"),
+                _ if c.head_dim % 8 != 0 => Err("the heads do not have a multiple of 8 values"),
                 _ => Ok(Place::Processor),
             }
         };
         let places: Vec<_> = self.layers.iter().enumerate().map(|(l, x)| place(l, x)).collect();
         let kept: Vec<_> = places.iter().enumerate().filter_map(|(l, p)| p.err().filter(|&w| w != NONE).map(|w| (l, w))).collect();
         if let Some((l, why)) = kept.first() {
-            eprintln!("[attn] {} of {} layers keep the normal attention, the first is layer {l}: {why}", kept.len(), c.n_layers);
+            eprintln!("[attn] {} of {} layers keep the original attention, the first is layer {l}: {why}", kept.len(), c.n_layers);
         }
         self.attn.place = places.into_iter().map(|p| p.unwrap_or(Place::Original)).collect();
-        self.attn.n_kv = n_kv;
+        (self.attn.n_kv, self.attn.group) = (n_kv, shape.group());
         self.attn.lists = (0..c.n_layers * n_kv).map(|_| List::default()).collect();
         if self.attn.place.iter().all(|&p| p == Place::Original) {
             // no layer takes part, and nothing may look as if one did
             self.attn.place.clear();
-            eprintln!("[attn] No layer of this model can be read in another way");
             return Ok(());
         }
         let count = |x: Place| self.attn.place.iter().filter(|&&p| p == x).count();
         let (card, processor, t) = (count(Place::Card), count(Place::Processor), Instant::now());
         if card > 0 {
-            self.attn.card = Some(Card::new(&self.cuda, shape)?);
+            let new = Card::new(&self.cuda, shape).map_err(|e| format!("shared reads cannot start on the card, --no-attn-shared does without them: {e}"))?;
+            self.attn.card = Some(new);
         }
-        eprintln!("[attn] Long chats are read in another way in {card} layers on the card and {processor} on the processor, kernels ready in {:.2} s", t.elapsed().as_secs_f64());
+        eprintln!("[attn] Shared reads in {card} layers on the card and {processor} on the processor (as the original: --no-attn-shared), kernels ready in {:.2} s", t.elapsed().as_secs_f64());
         Ok(())
     }
 }

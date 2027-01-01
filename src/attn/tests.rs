@@ -186,6 +186,7 @@ fn chosen_blocks_match_double_precision_and_are_reported() {
     for s in shapes() {
         let m = Memory::new(cuda, s, &mut rng);
         let mut card = Card::new(cuda, s).unwrap();
+        card.make_room_for_lists(cuda).unwrap();
         let (d, n_lists) = (s.head_dim, s.n_layers * s.n_kv);
         for (pos, want) in [(0, 0.0), (900, 6.0), (2069, 20.0), (2069, f64::INFINITY)] {
             // lists of different lengths for every layer and key head
@@ -259,6 +260,7 @@ fn a_prompt_can_be_read_with_one_list_per_layer() {
     let s = Shape { n_layers: 3, n_heads: 12, n_kv: 2, head_dim: 128, max_seq: 7000, max_batch: 16 };
     let m = Memory::new(cuda, s, &mut rng);
     let mut card = Card::new(cuda, s).unwrap();
+    card.make_room_for_lists(cuda).unwrap();
     let (cells, batch, d) = (6990, 16, s.head_dim);
     let mut lists = Vec::new();
     {
@@ -297,12 +299,14 @@ mod model {
     use std::sync::Arc;
 
     use super::super::{Options, Place};
-    use super::Rng;
+    use super::{Card, Rng};
     use crate::cuda::CudaContext;
     use crate::gpu_ops::GpuKernels;
     use crate::model::{LayerStorage, LlmModel, LoadOptions};
     use crate::profiler::RunStats;
     use crate::quant::f32_to_f16;
+    use crate::sampler::{Sampler, SamplerConfig};
+    use crate::spec::{SpecMode, generate};
 
     const DIM: usize = 256;
     const HEADS: usize = 4;
@@ -385,12 +389,22 @@ mod model {
 
     const EXPERTS: usize = 8;
 
-    /// Gemma 3 has sliding windows in five of six layers, Qwen3-MoE has experts.
-    fn write_model(path: &std::path::Path, arch: &str, layers: usize) {
+    /// Gemma 3 has sliding windows in five of six layers, Qwen3-MoE has experts, and in LFM2 every other layer has a short convolution instead of
+    /// attention. `kv`: key heads
+    fn write_model(path: &std::path::Path, arch: &str, layers: usize, kv: usize) {
         let (mut g, mut rng) = (Gguf::default(), Rng(11));
         g.string("general.architecture", arch);
-        for (k, x) in [("block_count", layers), ("embedding_length", DIM), ("feed_forward_length", FFN), ("attention.head_count", HEADS), ("attention.head_count_kv", KV), ("attention.key_length", HEAD_DIM), ("context_length", 32768), ("attention.sliding_window", 64)] {
+        for (k, x) in [("block_count", layers), ("embedding_length", DIM), ("feed_forward_length", FFN), ("attention.head_count", HEADS), ("attention.key_length", HEAD_DIM), ("context_length", 32768), ("attention.sliding_window", 64)] {
             g.number(&format!("{arch}.{k}"), x);
+        }
+        let convolution = |l: usize| arch == "lfm2" && l % 2 == 0;
+        if arch == "lfm2" {
+            g.key("lfm2.attention.head_count_kv", 9);
+            g.meta.extend(4u32.to_le_bytes());
+            g.meta.extend((layers as u64).to_le_bytes());
+            (0..layers).for_each(|l| g.meta.extend((if convolution(l) { 0 } else { kv as u32 }).to_le_bytes()));
+        } else {
+            g.number(&format!("{arch}.attention.head_count_kv"), kv);
         }
         let moe = arch == "qwen3moe";
         if moe {
@@ -412,11 +426,17 @@ mod model {
         let small = 1.0 / (DIM as f32).sqrt();
         for l in 0..layers {
             let mut t = |name: &str, dims: &[usize], x: Vec<f32>| g.tensor(&format!("blk.{l}.{name}.weight"), dims, &x);
-            // queries and keys large enough that a head looks at some tokens more than at others
-            t("attn_q", &[DIM, HEADS * HEAD_DIM], random(DIM * HEADS * HEAD_DIM, 1.8 * small));
-            t("attn_k", &[DIM, KV * HEAD_DIM], random(DIM * KV * HEAD_DIM, 1.8 * small));
-            t("attn_v", &[DIM, KV * HEAD_DIM], random(DIM * KV * HEAD_DIM, 2.0 * small));
-            t("attn_output", &[HEADS * HEAD_DIM, DIM], random(DIM * HEADS * HEAD_DIM, 2.0 * small));
+            if convolution(l) {
+                t("shortconv.in_proj", &[DIM, 3 * DIM], random(3 * DIM * DIM, small));
+                t("shortconv.conv", &[3 * DIM], random(3 * DIM, 0.6));
+                t("shortconv.out_proj", &[DIM, DIM], random(DIM * DIM, small));
+            } else {
+                // queries and keys large enough that a head looks at some tokens more than at others
+                t("attn_q", &[DIM, HEADS * HEAD_DIM], random(DIM * HEADS * HEAD_DIM, 1.8 * small));
+                t("attn_k", &[DIM, kv * HEAD_DIM], random(DIM * kv * HEAD_DIM, 1.8 * small));
+                t("attn_v", &[DIM, kv * HEAD_DIM], random(DIM * kv * HEAD_DIM, 2.0 * small));
+                t("attn_output", &[HEADS * HEAD_DIM, DIM], random(DIM * HEADS * HEAD_DIM, 2.0 * small));
+            }
             if moe {
                 t("ffn_gate_inp", &[DIM, EXPERTS], random(DIM * EXPERTS, small));
                 t("ffn_gate_exps", &[DIM, DIM, EXPERTS], random(DIM * DIM * EXPERTS, small));
@@ -433,7 +453,7 @@ mod model {
                 t("post_attention_norm", &[DIM], ones(DIM));
                 t("post_ffw_norm", &[DIM], ones(DIM));
             }
-            if arch != "qwen2" {
+            if arch != "qwen2" && !convolution(l) {
                 t("attn_q_norm", &[HEAD_DIM], ones(HEAD_DIM));
                 t("attn_k_norm", &[HEAD_DIM], ones(HEAD_DIM));
             }
@@ -441,18 +461,18 @@ mod model {
         g.write(path);
     }
 
-    fn try_load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, opts: LoadOptions) -> Result<LlmModel, String> {
+    fn try_load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, kv: usize, opts: LoadOptions) -> Result<LlmModel, String> {
         static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let file = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("ferrous_attn_{}_{file}.gguf", std::process::id()));
-        write_model(&path, arch, layers);
+        write_model(&path, arch, layers, kv);
         let m = LlmModel::load(&path, cuda.clone(), kernels.clone(), &LoadOptions { max_ctx: 9000, cpu_threads: 4, ..opts });
         std::fs::remove_file(&path).unwrap();
         m
     }
 
     fn load(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, arch: &str, layers: usize, opts: LoadOptions) -> LlmModel {
-        try_load(cuda, kernels, arch, layers, opts).unwrap()
+        try_load(cuda, kernels, arch, layers, KV, opts).unwrap()
     }
 
     fn text(n: usize) -> Vec<u32> {
@@ -501,11 +521,13 @@ mod model {
         // the engine rounds activations to 8 bits, so differences in the last bits of a number may jump: 0.035 seen, against 1 for part of the past
         assert!(if same { worst == 0.0 } else { worst < 0.1 }, "assert: shared reads change the output by up to {worst:.1e}, after the prompt {:.1e}, first token {first:.1e}", error(&after_shared, &after));
         assert!(m.attn.stats.shared == prompt.len().div_ceil(m.scratch.max_batch) + n);
+        let room_for_lists = |m: &LlmModel| m.attn.card.as_ref().map(Card::has_room_for_lists);
+        assert!(room_for_lists(m) != Some(true));
 
         // a share of 1 is the same as shared reads, and with less the first token after the prompt still reads everything
         m.rollback_kv(start);
         way(m, "b1");
-        assert!(reply(m, &more) == shared && m.attn.stats.full == n);
+        assert!(reply(m, &more) == shared && m.attn.stats.full == n && room_for_lists(m) != Some(false));
         way(m, "b0.25");
         m.rollback_kv(start);
         let some = reply(m, &more);
@@ -605,6 +627,95 @@ mod model {
         check_reading(&mut m);
     }
 
+    // tl: verifies ferrous-fork/REQ-0003, ferrous-fork/REQ-0030
+    #[test]
+    fn a_model_with_short_convolutions() {
+        let (_guard, cuda, kernels) = super::setup();
+        let mut m = load(cuda, kernels, "lfm2", LAYERS, LoadOptions::default());
+        let (prompt, more) = (text(900), text(930)[900..].to_vec());
+        let (after, normal) = (read(&mut m, &prompt), reply(&mut m, &more));
+        m.set_attention(&Options::standard()).unwrap();
+        assert!(m.attn.place == [Place::Original, Place::Card, Place::Original, Place::Card]);
+        let (after_shared, shared) = (read(&mut m, &prompt), reply(&mut m, &more));
+        let worst = normal.iter().zip(&shared).map(|(a, b)| error(b, a)).fold(error(&after_shared, &after), f64::max);
+        assert!(worst > 0.0 && worst < 0.1, "assert: the output changes by {worst:.1e}");
+    }
+
+    /// A copy of the model makes guesses for it, so nearly all of them should be right.
+    fn check_guesses(cuda: &Arc<CudaContext>, kernels: &Arc<GpuKernels>, force_cpu_only: bool) {
+        let mut models = [5, 1].map(|decode_batch| load(cuda, kernels, "qwen2", LAYERS, LoadOptions { force_cpu_only, decode_batch, ..Default::default() }));
+        let [first, second] = &mut models;
+        first.set_attention(&Options::standard()).unwrap();
+        second.set_attention(&Options::standard().for_guesses()).unwrap();
+        first.tokenizer.eot_ids.clear();
+        let greedy = SamplerConfig { temperature: 0.0, top_k: 1, top_p: 1.0, repeat_penalty: 1.0, repeat_last_n: 0, seed: 1 };
+        let (words, stats) = generate(first, Some(second), &text(900), 60, &mut Sampler::new(greedy), SpecMode::Draft { k: 4 }, |_, _| {}).unwrap();
+        assert!(words.len() == 60 && stats.spec_steps >= 12 && stats.spec_accepted * 10 >= stats.spec_drafted * 9, "assert: {} words, {} of {} guesses in {} steps", words.len(), stats.spec_accepted, stats.spec_drafted, stats.spec_steps);
+        for m in models {
+            let s = &m.attn.stats;
+            assert!(s.shared > 60 && s.shared == s.tokens + s.batches);
+        }
+    }
+
+    // tl: verifies ferrous-fork/REQ-0030
+    #[test]
+    fn a_second_model_guesses_with_shared_reads() {
+        let (_guard, cuda, kernels) = super::setup();
+        check_guesses(cuda, kernels, false);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0030
+    #[test]
+    fn a_second_model_guesses_without_a_card() {
+        let (cuda, kernels) = no_card();
+        check_guesses(&cuda, &kernels, true);
+    }
+
+    // tl: verifies ferrous-fork/REQ-0001, ferrous-fork/REQ-0030, ferrous-fork/REQ-0031
+    #[test]
+    fn the_commands_start_with_shared_reads() {
+        let given = |line: &str| crate::parse_args(format!("ferrous-llm {line}").split(' ').map(String::from).collect()).unwrap().attn;
+        for command in ["chat", "run", "bench", "profile", "logits"] {
+            let (usual, off) = (given(&format!("{command} --model m")), given(&format!("{command} --model m --no-attn-shared")));
+            assert!(usual == Options::named("shared").unwrap() && usual.check().is_ok());
+            assert!(off == Options::named("original").unwrap() && !off.any() && off.for_guesses() == off);
+        }
+        let all = given("chat --model m --attn-blocks 0.25 --read-far 1024 --read-limit 16");
+        assert!(all == Options::named("shared+b0.25+far1024+max16").unwrap() && all.for_guesses() == Options::standard());
+        for more in ["--attn-blocks 0.25", "--read-far 1024"] {
+            assert!(given(&format!("chat --model m --no-attn-shared {more}")).check().is_err_and(|e| e.contains("--no-attn-shared")));
+        }
+
+        // a model that is told so
+        let (cuda, kernels) = no_card();
+        let mut m = load(&cuda, &kernels, "qwen2", LAYERS, LoadOptions { force_cpu_only: true, ..Default::default() });
+        for (line, want) in [("chat --model m", Some("Attention   : shared reads in 12 of 12 passes")), ("chat --model m --no-attn-shared", None)] {
+            m.set_attention(&given(line)).unwrap();
+            let prompt = text(7 * m.scratch.max_batch);
+            read(&mut m, &prompt);
+            reply(&mut m, &text(5));
+            assert!(m.attn.summary().as_deref() == want, "{line}: {:?}", m.attn.summary());
+        }
+    }
+
+    // tl: verifies ferrous-fork/REQ-0032
+    #[test]
+    fn where_nothing_is_shared_the_original_loops_stay() {
+        let (cuda, kernels) = no_card();
+        let mut m = try_load(&cuda, &kernels, "qwen2", LAYERS, HEADS, LoadOptions { force_cpu_only: true, ..Default::default() }).unwrap();
+        let (prompt, more) = (text(900), text(912)[900..].to_vec());
+        way(&mut m, "original");
+        let original = (read(&mut m, &prompt), reply(&mut m, &more));
+        m.set_attention(&Options::standard()).unwrap();
+        assert!((read(&mut m, &prompt), reply(&mut m, &more)) == original);
+        // several tokens at once still share what they read
+        assert!(m.attn.stats.tokens == more.len() && m.attn.stats.shared == m.attn.stats.batches);
+        // and chosen blocks are read by the loops of this fork
+        m.rollback_kv(prompt.len());
+        way(&mut m, "shared+b1");
+        assert!(reply(&mut m, &more) == original.1 && m.attn.stats.full == more.len());
+    }
+
     fn no_card() -> (Arc<CudaContext>, Arc<GpuKernels>) {
         let cuda = Arc::new(CudaContext::without_card());
         let kernels = Arc::new(GpuKernels::load(&cuda).unwrap());
@@ -625,7 +736,7 @@ mod model {
         let mut seen = Vec::new();
         for name in ["normal", "original"] {
             way(&mut m, name);
-            assert!(m.attn.takes_processor() == (name == "normal"));
+            assert!(m.attn.takes_processor(HEADS / KV, 1) == (name == "normal"));
             seen.push((read(&mut m, &prompt), reply(&mut m, &more)));
             m.rollback_kv(prompt.len());
             let mut stats = RunStats::default();
@@ -645,7 +756,7 @@ mod model {
         assert!((read(&mut m, &prompt), reply(&mut m, &more)) == normal && m.attn.summary().unwrap().contains("no layer"));
 
         // what needs the card says so
-        let why = |arch, opts| try_load(&cuda, &kernels, arch, LAYERS, opts).err().unwrap();
+        let why = |arch, opts| try_load(&cuda, &kernels, arch, LAYERS, KV, opts).err().unwrap();
         assert!(why("qwen3moe", on_processor()).contains("experts") && why("qwen2", LoadOptions::default()).contains("--cpu-only"));
         assert!(cuda.stream_begin_capture(cuda.compute_stream).is_err());
     }

@@ -1,0 +1,18 @@
+uid: TEST-0033
+type: test
+status: proposed
+title: A model with short convolutions
+text: 'a_model_with_short_convolutions: a tiny LFM2 in which some layers have attention
+  and some have none. The output changes by rounding only.'
+normative: false
+links:
+- target: REQ-0030
+  type: verifies
+  stamp: sha256:c9b06e666f91a5d2d0b6fe48a0ed429ad4a397b273c94a344f306ee0d6d7df46
+- target: REQ-0003
+  type: verifies
+  stamp: sha256:8314000b50ad01d0e2a88bf02bd0a9afa712943f72eebbca9a78c92899c84439
+attrs:
+  origin: ai
+  method: automated
+key: b530990c-e937-43f1-aff5-ebe604b8aa82

@@ -37,13 +37,6 @@ const AT_ONCE: usize = 8;
 /// largest head
 const MAX_DIM: usize = 256;
 
-/// FERROUS_ATTN_SHARED=0 brings back the original loops for comparison.
-// tl: implements ferrous-fork/REQ-0005
-pub fn enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("FERROUS_ATTN_SHARED").map_or(true, |v| v != "0"))
-}
-
 #[cfg(target_arch = "x86_64")]
 fn has_avx2() -> bool {
     is_x86_feature_detected!("avx2") && is_x86_feature_detected!("f16c") && is_x86_feature_detected!("fma")

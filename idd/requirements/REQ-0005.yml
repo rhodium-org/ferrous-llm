@@ -2,8 +2,11 @@ uid: REQ-0005
 type: requirement
 status: proposed
 title: Let shared reads be compared with the original
-text: 'Both can be had in one program: without --attn-shared the card works as before,
-  and FERROUS_ATTN_SHARED=0 restores reading head by head on the processor.'
+text: 'Both can be had in one program: --no-attn-shared brings back the kernel of
+  the original engine on the card and its loops on the processor. It goes with no
+  other way of reading.'
+rationale: One switch for both. The variable FERROUS_ATTN_SHARED, which only reached
+  the processor, is gone.
 normative: true
 links:
 - target: INT-0003
