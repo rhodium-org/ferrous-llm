@@ -4,9 +4,11 @@ status: proposed
 title: Approximate only when asked
 text: Reading only a part of the past, for a new token or for a prompt, needs its
   option. Nothing turns it on by itself.
-rationale: This is where the default ends. A quarter passed the blind reading of
-  26 chats with one small model, which is not enough to decide for people who did
-  not ask.
+rationale: This is where the default ends. In 38 chats with one small model a quarter
+  of the past kept the facts, but after long texts fewer replies kept their meaning
+  than with other rounding (FND-0021 in engines/ferrous-llm of llm-sampling-study
+  at ferrous-v1). Reading with 4096 far tokens held up to 30000 tokens (FND-0018).
+  Neither is to be decided for people who did not ask.
 normative: true
 links:
 - target: INT-0001

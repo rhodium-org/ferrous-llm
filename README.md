@@ -10,14 +10,14 @@ claims was not checked here.
 | Way | What it does | Replies | Use it |
 |---|---|---|---|
 | Shared reads (default) | Query heads that share keys and values read them once instead of once each, and the whole card takes part | the same up to rounding: as good, but often in other words than the original | always; `--no-attn-shared` turns them off |
-| `--attn-blocks SHARE` | For each new token, reads only a share of the past, in guided random blocks of 32 tokens | approximate below 1 | 0.25, when chats go beyond about 10000 tokens, or without a card from about 5000; not below 0.25 |
-| `--read-far N` | While a long prompt is read, every token sees its first 256 tokens, the newest 1024, and N from in between: half of them where its rare words were said before, the others random | approximate | an experiment until the replies of this engine are judged; 4096, for prompts above about 11000 tokens |
+| `--read-far N` | While a long prompt is read, every token sees its first 256 tokens, the newest 1024, and N from in between: half of them where its rare words were said before, the others random | approximate: with 4096 as many facts, and up to 30000 tokens nearly as many replies with the meaning of the original's as rounding leaves | 4096, for prompts from about 20000 tokens on; shorter ones gain nothing |
+| `--attn-blocks SHARE` | For each new token, reads only a share of the past, in guided random blocks of 32 tokens | approximate below 1: with 0.25 as many facts, but after long texts more replies say something else | 0.25, only where speed matters more than the same answer, above all without a card. On a card shared reads alone are nearly as fast up to 30000 tokens. Not below 0.25 |
 | `--backend cpu` | Runs a dense model on a machine without an NVIDIA card or driver | the same up to rounding | without a card |
 
 ```bash
 ferrous-llm chat --model model.gguf --ctx 32768                        # shared reads
-ferrous-llm chat --model model.gguf --ctx 32768 --attn-blocks 0.25     # for very long chats, approximate
-ferrous-llm chat --model model.gguf --ctx 32768 --read-far 4096        # experimental
+ferrous-llm chat --model model.gguf --ctx 32768 --read-far 4096        # long prompts start sooner, approximate
+ferrous-llm chat --model model.gguf --ctx 32768 --attn-blocks 0.25     # faster replies in very long chats, approximate
 ferrous-llm chat --model model.gguf --ctx 32768 --no-attn-shared       # as the original engine
 ```
 
@@ -26,7 +26,7 @@ ferrous-llm chat --model model.gguf --ctx 32768 --no-attn-shared       # as the 
 For a new token the original attention gives every query head one group of 128 threads that walks over the whole past, step by step. In a short chat
 nobody notices. In a long one most of the card is idle and waits for memory: after 30000 tokens the next one takes 192 ms on an RTX 2060, nearly
 all of it for looking back. Shared reads cut the past into hundreds of strands that are read side by side, and read every row once for all heads that
-need it. That is where nearly all of the gain is, and it is exact.
+need it. That is where nearly all of the gain is, and it is exact ([FND-0001], [FND-0002]).
 
 ## Speed
 
@@ -49,12 +49,12 @@ of 6900 tokens writes 175 instead of 21 tokens per second, and its first answer 
 
 The model was trained for 32768 tokens, so the last two rows of the table are about speed only. On an RTX 3090 the token after 30000 others takes 3.8 ms with
 shared reads instead of 191. A 7B model (Qwen2.5-7B-Instruct-1M Q4_K_M) on the RTX 2060 with 12000 tokens before: 94 ms, 19.6 ms, and 17.6 ms with
-a quarter read.
+a quarter read ([FND-0002], [FND-0005], [FND-0015]).
 
 ## Replies
 
-26 long chats, answered in every way from the same memory, and complete replies scored by two blind readers (two different language models). Shared
-reads are exact but round differently, which already changes the wording of most replies, so they are the yardstick:
+Two blind readers, two different language models, scored complete replies. Shared reads are exact but round differently, which already changes the wording of
+most replies, so they are the yardstick. 26 chats, most of them 5000 to 7400 tokens long, answered in every way from the same memory:
 
 | | Single facts, points of 75 | Quality 0-2 | Questions about a whole document, points of 31 | Quality 0-2 |
 |---|---|---|---|---|
@@ -63,23 +63,45 @@ reads are exact but round differently, which already changes the wording of most
 | `--attn-blocks 0.25` | 68 | 1.50 | 22.5 | 1.33 |
 | `--attn-blocks 0.125` | 70.5 | 1.50 | 18 | 0.83 |
 
-A quarter is as good as another rounding. Its answers about a whole document have as many points, but more often other ones than the original. An
-eighth is too little for such questions.
+16 texts of 12000 to 30000 tokens, read and answered in different ways:
+
+| | Facts, points of 64 | Quality 0-2 | Replies that say the same as the original's, of 16 |
+|---|---|---|---|
+| Original | 44 | 0.97 | |
+| Shared reads (default) | 44 | 1.00 | 13.5 |
+| `--read-far 4096` | 48 | 1.16 | 12 |
+| `--attn-blocks 0.25` | 47 | 1.06 | 9.5 |
+| both | 49 | 1.19 | 10.5 |
+
+None of them lost facts. After `--read-far 4096` the replies are nearly as close to the original's as rounding leaves them. With `--attn-blocks 0.25` more of them
+say something else, not worse but not the same. Before the run we had set a limit of three quarters of what rounding keeps, here 10.1 of 16. A quarter misses
+it, and both together pass it by less than half a chat, which is the same result within chance. So we do not advise either where the answer has to stay the
+same. In these 16 chats alone the difference could be chance, but answers about a whole document and our fork of llama.cpp point the same way. An eighth of the
+past is too little for questions about a whole document ([FND-0003], [FND-0004], [FND-0018], [FND-0021], [FND-0022]).
 
 ## Reading long prompts
 
-A prompt of 30000 tokens on an RTX 2060: 272 s in the original, 88 s with shared reads, 66 s with 1024 far tokens, at an even speed however
-long the text is. What is left is mostly matrix products: the engine reads 16 tokens at a time.
+One text from beginning to end on an RTX 2060, seconds:
+
+| Tokens | Original | Shared reads (default) | `--read-far 4096` |
+|---|---|---|---|
+| 16000 | 94 | 38-41 | 39 |
+| 23000 | | 65 | 57-58 |
+| 30000 | 272 | 88-90 | 74 |
+| 120000 | | 679 | 299 |
+
+The option pays from about 20000 tokens on, and the more the longer the text is. What is left is mostly matrix products, and there this engine is slow: it reads
+16 tokens at a time, larger batches are no faster, and llama.cpp reads 30000 tokens in 13 s on the same card ([FND-0016], [FND-0024]).
 
 `--read-far N` chooses what to read from the middle of the text in two ways. Half of the N tokens are the places that hold the rarest words of what is
 being read, so a name that comes up again leads back to what was said about it. The others are random, the same number from every doubling of the
 distance; each counts for those that were not drawn, but at most 16 times. The last 256 tokens of a prompt, where the question usually is, see everything.
+With 4096 nothing is left out up to about 11000 tokens. A smaller N is hardly faster here and changes more replies.
 
-This is the rule of our fork of llama.cpp. There a 7B model answered questions about three texts of 60000 and three of 120000 tokens as well after
-reading with 4096 such tokens as with other rounding, 104.5 of 121 points against 103.5, while random places alone lost facts, 89.5
-([FND-0037](https://github.com/rhodium-org/llm-sampling-study/blob/ea10253/idd/findings/FND-0037.yml)). That does not simply carry over: llama.cpp reads 512
-tokens at a time and looks for the words of all of them, this engine 16. Its own replies are being judged, for texts of up to 30000 tokens, so treat the
-option as an experiment until then. Longer texts were not judged with this engine.
+Replies after texts of more than 30000 tokens were not judged with this engine. In our fork of llama.cpp, with a 7B model and twelve texts of 60000 and 120000
+tokens, they held as many facts after such a reading, 211 of 241 points against 208 with other rounding, but only 38% of them said the same as the normal
+reply, with other rounding 57% ([FND-0040](https://github.com/rhodium-org/llm-sampling-study/blob/v1.2.1/idd/findings/FND-0040.yml),
+[FND-0044](https://github.com/rhodium-org/llm-sampling-study/blob/v1.2.1/idd/findings/FND-0044.yml)).
 
 ## On the processor, and without a card
 
@@ -89,7 +111,8 @@ hybrids still need a card, and a message says so. On the processor shared reads 
 of its own there is nothing to share, and a single token takes the original loops, which are faster then.
 
 ```bash
-ferrous-llm chat --backend cpu --model model.gguf --ctx 32768 --attn-blocks 0.25
+ferrous-llm chat --backend cpu --model model.gguf --ctx 32768                       # shared reads
+ferrous-llm chat --backend cpu --model model.gguf --ctx 32768 --attn-blocks 0.25    # worth most here, at the price that the section Replies names
 ```
 
 One token of a reply on a laptop with an Intel i5-8265U, 4 threads, everything included, ms, median of three rounds in turns:
@@ -102,7 +125,8 @@ One token of a reply on a laptop with an Intel i5-8265U, 4 threads, everything i
 | 30000 | 309 | 197 | 109 | 96 |
 
 About 80 ms of every token are matrix products and stay. Reading a prompt of 30000 tokens takes about 100 minutes with the original loops, 50 with shared
-reads, and 32 with 1024 far tokens, not counting that a laptop slows down when it gets hot.
+reads, and 38 with `--read-far 4096`, calculated from single batches and not counting that a laptop slows down when it gets hot ([FND-0007], [FND-0008],
+[FND-0017], [FND-0024]).
 
 ## Limits
 
@@ -112,6 +136,8 @@ reads, and 32 with 1024 far tokens, not counting that a laptop slows down when i
   layers, attention sinks and capped scores keep the original attention, and a line at the start says so.
 - Speculative decoding reads everything, exactly. A second model that makes the guesses has shared reads, too.
 - The first token after a prompt or after `/clear` reads everything.
+- `--max-batch` above 16 needs every layer on the card, and a message says so.
+- The replies of one small model were judged, in 38 long chats with up to 30000 tokens. That cannot settle small differences.
 
 ## Check it
 
@@ -127,7 +153,22 @@ cargo test --release                                                            
 The rules are those of [rhodium-org/llama.cpp](https://github.com/rhodium-org/llama.cpp) (`output-elimination`), and a test compares the choices with
 recorded ones. The code is in [src/attn](src/attn) and [kernels/attn_shared.cu](kernels/attn_shared.cu); the original files only got the hooks and say
 so in their first line. Why each part exists and how it is tested is in the graph in [idd](idd). Every timing, reply and score is in
-[llm-sampling-study](https://github.com/rhodium-org/llm-sampling-study/tree/ferrous/engines/ferrous-llm).
+[llm-sampling-study](https://github.com/rhodium-org/llm-sampling-study/tree/ferrous-v1/engines/ferrous-llm).
+
+[FND-0001]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0001.yml
+[FND-0002]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0002.yml
+[FND-0003]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0003.yml
+[FND-0004]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0004.yml
+[FND-0005]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0005.yml
+[FND-0007]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0007.yml
+[FND-0008]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0008.yml
+[FND-0015]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0015.yml
+[FND-0016]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0016.yml
+[FND-0017]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0017.yml
+[FND-0018]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0018.yml
+[FND-0021]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0021.yml
+[FND-0022]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0022.yml
+[FND-0024]: https://github.com/rhodium-org/llm-sampling-study/blob/ferrous-v1/engines/ferrous-llm/idd/findings/FND-0024.yml
 
 ---
 

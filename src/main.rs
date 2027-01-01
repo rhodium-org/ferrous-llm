@@ -133,9 +133,10 @@ OPTIONS:
 
 LONG CHATS (this fork; keys and values are read once for all heads that share them: faster, exact up to rounding):
   --no-attn-shared      Read them as the original engine does, and get the same words as there
-  --attn-blocks <F>     For a new token, read only this share of the past, in guided random blocks: approximate, 0.25 recommended
+  --attn-blocks <F>     For a new token, read only this share of the past, in guided random blocks: approximate. 0.25 keeps
+                        the facts and is faster in very long chats, but after long texts more replies say something else
   --read-far <N>        While a long prompt is read, see its start, the newest tokens and N from in between, half of them where its rare words
-                        were said before, the others random: approximate, an experiment, try 4096
+                        were said before, the others random: approximate, 4096 for prompts from about 20000 tokens on
 "#
     );
 }

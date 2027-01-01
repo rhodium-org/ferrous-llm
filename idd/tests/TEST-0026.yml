@@ -1,8 +1,12 @@
 uid: TEST-0026
 type: test
 status: proposed
-title: Claims link to findings that resolve
-text: tl check with the results of this engine as a source at a fixed version.
+title: Every claim of the README names its finding at a tag
+text: 'Each section of the README with numbers names findings of engines/ferrous-llm/idd
+  in llm-sampling-study by their UID at the tag ferrous-v1, and those of the llama.cpp
+  fork at v1.2.1. tl check of that graph at the tag has no errors. This graph does
+  not link to them: that one has the assessment beside it as a source by path, and
+  a graph that is fetched by url cannot have sources by path.'
 normative: false
 links:
 - target: REQ-0026
