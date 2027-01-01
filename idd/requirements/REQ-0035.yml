@@ -1,0 +1,27 @@
+uid: REQ-0035
+type: requirement
+status: proposed
+title: Recommend both approximations together only where complete replies allow it
+text: --read-far 4096 and --attn-blocks 0.25 are recommended together for texts of
+  a length if the replies meet the two limits of REQ-0034 against replies with other
+  rounding, scored in the same way. Otherwise the page says that only one of them
+  should be used, or what was lost. For lengths that were not judged in this engine
+  the page says so.
+rationale: 'Whoever wants speed turns both on, and two errors that are harmless alone
+  could add up. Written down on 1 January 2027 before this engine had written a reply
+  of that kind. Known by then from the llama.cpp fork: 50 of 64 points and 9 of 16
+  meanings up to 30000 tokens, where other rounding got 49 and 12; 200.5 of 241 points
+  at 60000 and 120000 tokens, other rounding 208, weaker where a reply collects four
+  scattered statements about one thing (sampling-study FND-0042 and README at v1.2.0).'
+normative: true
+links:
+- target: REQ-0034
+  type: derives_from
+  stamp: sha256:f5af7886511a4f1597ad3a6da0d381beef1f4f02b7c9e3d80700b1dd3fded993
+- target: RSK-0002
+  type: mitigates
+  stamp: sha256:f510adf1f60b8f995cfd2dcdb30f1c4dbbddc6f3a42689fffbb22f5eeae204b8
+attrs:
+  priority: should
+  origin: ai
+key: 68826d62-c015-45d8-b971-08864a53936f

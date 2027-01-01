@@ -1,0 +1,15 @@
+uid: TEST-0039
+type: test
+status: proposed
+title: Replies with both approximations, scored blind
+text: 'engines/ferrous-llm/reading.sh with the replies b0.25 and judge/ in llm-sampling-study:
+  the 16 texts of TEST-0038, on the same sheets. The tally prints the decision.'
+normative: false
+links:
+- target: REQ-0035
+  type: verifies
+  stamp: sha256:4c6a1aa73301da7050fda7c44f5efa7f00543e4aadaf710cce3d525da42e9415
+attrs:
+  method: manual
+  origin: ai
+key: 400e36c4-450c-4274-b228-679446534aea
